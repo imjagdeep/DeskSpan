@@ -1,6 +1,6 @@
 [package]
 name = "deskspan-transport"
-version = "0.1.1"
+version = "0.2.0"
 description = "How DeskSpan reaches a screen: Wi-Fi, network cable or USB cable"
 license = "MIT"
 edition = "2021"

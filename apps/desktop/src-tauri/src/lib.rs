@@ -93,7 +93,7 @@ fn app_info(app: AppHandle) -> AppInfo {
     AppInfo {
         version: app.package_info().version.to_string(),
         platform: std::env::consts::OS,
-        host_name: gethostname::gethostname().to_string_lossy().into_owned(),
+        host_name: discover::display_name(),
     }
 }
 

@@ -1431,7 +1431,7 @@ async fn receiver(hub: Arc<Hub>, socket: WebSocket, addr: SocketAddr, local: IpA
         let _ = sink.close().await;
     });
     let address = addr.ip().to_string();
-    let host = gethostname::gethostname().to_string_lossy().into_owned();
+    let host = crate::discover::display_name();
     let link = tauri::async_runtime::spawn_blocking(move || link::of(local))
         .await
         .unwrap_or(Link::Lan);
