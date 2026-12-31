@@ -19,6 +19,9 @@ pub struct Settings {
     pub start_on_launch: bool,
     /// Set after the first start, when "start with the computer" was offered.
     pub autostart_applied: bool,
+    /// Set once "share when DeskSpan starts" was turned on, so phones and
+    /// tablets find this computer without a click here first.
+    pub easy_applied: bool,
     /// Android phones by USB cable (adb) were set up.
     pub usb_cable: bool,
     /// Send the computer's sound to the devices (Windows, macOS).
@@ -34,6 +37,7 @@ impl Default for Settings {
             listen_everywhere: false,
             start_on_launch: false,
             autostart_applied: false,
+            easy_applied: false,
             usb_cable: false,
             sound: true,
             picture: Quality::default(),

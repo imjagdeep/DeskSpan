@@ -62,6 +62,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
 import app.deskspan.screen.Address
 import app.deskspan.screen.Finder
 import app.deskspan.screen.Paired
@@ -69,6 +70,7 @@ import app.deskspan.screen.Phase
 import app.deskspan.screen.ScreenView
 import app.deskspan.screen.Session
 import app.deskspan.screen.Telemetry
+import app.deskspan.screen.shownName
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
@@ -80,7 +82,7 @@ import java.util.Locale
 val LocalDesk = staticCompositionLocalOf { LightColors }
 
 @Composable
-fun HomePage(session: Session, finder: Finder) {
+fun HomePage(session: Session, finder: Finder, name: String) {
     val c = LocalDesk.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -136,10 +138,13 @@ fun HomePage(session: Session, finder: Finder) {
                     )
                 }
             }
-            Card("On this network") {
-                if (finder.computers.isEmpty()) Words("Looking… Open DeskSpan on the computer and press Start sharing.", c.text2, 15)
+            Card("Ready to be a screen") {
+                Words("On your computer, open DeskSpan and choose “$name”. Or choose the computer here.", c.text2, 15)
+            }
+            Card("Computers nearby") {
+                if (finder.computers.isEmpty()) Words("Looking… Open DeskSpan on a computer on the same Wi-Fi. No Wi-Fi? Connect the computer to this device's hotspot.", c.text2, 15)
                 finder.computers.forEach { s ->
-                    Line(s.serviceName, if (resolving == s.serviceName) "Connecting…" else null) { open(s) }
+                    Line(shownName(s.serviceName), if (resolving == s.serviceName) "Connecting…" else null) { open(s) }
                 }
             }
             if (session.paired.isNotEmpty()) {
@@ -169,6 +174,24 @@ fun HomePage(session: Session, finder: Finder) {
                 }
                 problem?.let { Words(it, c.red, 15) }
             }
+        }
+    }
+}
+
+/** A computer nearby picked this device. */
+@Composable
+fun InviteQuestion(host: String, answer: (Boolean) -> Unit) = Dialog(onDismissRequest = { answer(false) }) {
+    val c = LocalDesk.current
+    Column(
+        Modifier.widthIn(max = 440.dp).clip(RoundedCornerShape(RadiusCard)).background(c.group).padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Words("$host wants to use this device as a screen", size = 20, weight = FontWeight.Bold, center = true)
+        Words("Only connect to a computer you know.", c.text2, center = true)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Pill("Connect", filled = true) { answer(true) }
+            Pill("Not now") { answer(false) }
         }
     }
 }

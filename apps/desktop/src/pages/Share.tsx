@@ -3,6 +3,7 @@
 
 import { useEffect, useState } from "react";
 import { PageHeader } from "../components/Common";
+import { Nearby } from "../components/Nearby";
 import { ShareIcon } from "../components/Icons";
 import { api, type RequestView, type VideoStatus } from "../lib/api";
 import { mmss, refreshHub, since, useHub } from "../lib/hub";
@@ -53,8 +54,7 @@ export function Share() {
             </div>
             <div className="hero-big">Use a phone, tablet or another computer as a screen</div>
             <p className="hero-text">
-              Start sharing, then scan the QR code with the other device (or open the link and type the code). It needs nothing installed: just
-              a browser on the same Wi-Fi or network.
+              Open the DeskSpan app on the other device: it shows up below, and this computer shows up there. Nothing connects without a yes.
             </p>
           </div>
           <button className="hero-btn" disabled={busy} onClick={() => void run(api.startSharing)}>
@@ -62,6 +62,7 @@ export function Share() {
             Start sharing
           </button>
         </section>
+        <Nearby />
         <Help />
       </div>
     );
@@ -96,12 +97,14 @@ export function Share() {
         <Ask key={r.id} r={r} />
       ))}
 
+      <Nearby />
+
       <div className="card">
-        <h2>Connect a new device</h2>
+        <h2>Without the app</h2>
         <div className="share-grid">
           <div className="qr">{hub.qr_svg ? <img alt="QR code with the link for a new device" src={`data:image/svg+xml;utf8,${encodeURIComponent(hub.qr_svg)}`} /> : null}</div>
           <div>
-            <div className="muted small">Scan with the phone or tablet's camera, or open one of these in its browser:</div>
+            <div className="muted small">Scan with the phone or tablet's camera, or open one of these in its browser. With the app you don't need this.</div>
             <div className="url-list">
               {hub.urls.map((u) => (
                 <span key={u} className="mono">

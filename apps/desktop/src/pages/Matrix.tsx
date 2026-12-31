@@ -3,6 +3,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { Empty, PageHeader } from "../components/Common";
+import { Nearby } from "../components/Nearby";
 import { DevicesIcon } from "../components/Icons";
 import type { Page } from "../components/Sidebar";
 import { api, type CableReport, type Device, type HubStatus } from "../lib/api";
@@ -80,8 +81,9 @@ export function Matrix({ onNavigate }: { onNavigate: (p: Page) => void }) {
 
       <div className="matrix-grid">
         <div>
+          <Nearby />
           {list.length === 0 ? (
-            <Empty Icon={DevicesIcon} title="No devices yet" text="Start sharing, then scan the code with a phone or tablet." />
+            <Empty Icon={DevicesIcon} title="No devices yet" text="Devices you connect are listed here." />
           ) : (
             <div className="matrix" role="listbox" aria-label="Devices">
               {list.map((r) => (

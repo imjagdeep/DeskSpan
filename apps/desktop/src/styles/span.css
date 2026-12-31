@@ -105,4 +105,7 @@ button.link.danger, button.link.danger:hover:not(:disabled) { background: none; 
 .facts dd { margin: 0; font-size: 12px; text-align: right; user-select: text; }
 .log { margin: 0; padding: 10px 12px; height: 180px; overflow: auto; font-size: 10.5px; line-height: 1.5; background: var(--well); border-radius: var(--radius); white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 1020px) { .matrix-grid { grid-template-columns: minmax(0, 1fr); } }
+.matrix-grid .nearby { margin-bottom: 14px; }
+.nearby details { margin-top: 10px; }
+.nearby summary { cursor: pointer; }
 .matrix-grid .empty { margin-bottom: 14px; }

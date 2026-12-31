@@ -14,6 +14,7 @@ mod input;
 mod keys;
 mod log;
 mod media;
+mod nearby;
 mod peer;
 mod quality;
 #[cfg(target_os = "macos")]
@@ -110,8 +111,9 @@ async fn save_settings(
 ) -> CmdResult<Settings> {
     let mut next = settings.clamp();
     let before = state.settings().clone();
-    // The app decides this one, not the page.
+    // The app decides these, not the page.
     next.autostart_applied = before.autostart_applied;
+    next.easy_applied = before.easy_applied;
     next.save(&state.data_dir)?;
     *state.settings() = next.clone();
     let moved = next.port != before.port || next.listen_everywhere != before.listen_everywhere;
@@ -130,6 +132,25 @@ async fn start_sharing(app: AppHandle) -> CmdResult<()> {
 #[tauri::command]
 fn stop_sharing(hub: State<'_, Arc<Hub>>) {
     hub.stop();
+}
+
+/// Phones and tablets with the DeskSpan app open.
+#[tauri::command]
+async fn find_screens() -> CmdResult<Vec<discover::Found>> {
+    nearby::find().await
+}
+
+/// Ask one of them to be a screen; shares first if that's still off.
+#[tauri::command]
+async fn invite_screen(
+    app: AppHandle,
+    name: String,
+    address: String,
+    control: bool,
+) -> CmdResult<()> {
+    start_sharing_now(&app).await?;
+    let hub = app.state::<Arc<Hub>>().inner().clone();
+    nearby::invite(&hub, &name, &address, control).await
 }
 
 /// DeskSpan computers sharing on the network (not this one).
@@ -394,6 +415,14 @@ fn open_link(app: AppHandle, id: String) -> CmdResult<()> {
         "deskmedic" => "https://github.com/imjagdeep/DeskMedic/releases/latest",
         "deskfolio" => "https://github.com/imjagdeep/DeskFolio/releases/latest",
         "deskshot" => "https://github.com/imjagdeep/DeskShot/releases/latest",
+        #[cfg(target_os = "macos")]
+        "wifi" => "x-apple.systempreferences:com.apple.wifi-settings-extension",
+        #[cfg(target_os = "macos")]
+        "hotspot" => "x-apple.systempreferences:com.apple.Sharing-Settings.extension",
+        #[cfg(windows)]
+        "wifi" => "ms-settings:network-wifi",
+        #[cfg(windows)]
+        "hotspot" => "ms-settings:network-mobilehotspot",
         // macOS: System Settings › Privacy & Security › Screen Recording.
         "screen-permission" => {
             "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
@@ -544,6 +573,11 @@ pub fn run() {
             std::fs::create_dir_all(&data_dir)?;
             let mut settings = Settings::load(&data_dir);
             first_start_autostart(app.handle(), &mut settings);
+            // Once; turned off in Settings after that, it stays off.
+            if !settings.easy_applied {
+                settings.easy_applied = true;
+                settings.start_on_launch = true;
+            }
             if let Err(e) = settings.save(&data_dir) {
                 tracing::warn!("{e}");
             }
@@ -625,6 +659,8 @@ pub fn run() {
             device_set_main,
             device_set_picture,
             find_computers,
+            find_screens,
+            invite_screen,
             open_viewer,
             device_rename,
             screens_layout,

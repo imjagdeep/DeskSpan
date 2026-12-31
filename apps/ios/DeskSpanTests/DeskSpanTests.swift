@@ -1,3 +1,4 @@
+import Network
 import XCTest
 @testable import DeskSpan
 
@@ -33,6 +34,24 @@ final class DeskSpanTests: XCTestCase {
             "stats-partial": .stats(Telemetry(fps: 30)),
         ]
         for (name, m) in sent { XCTAssertEqual(m.json as NSDictionary, all[name] as? NSDictionary, name) }
+    }
+
+    func testAsksWithoutACode() {
+        XCTAssertEqual(Outbound.hello(name: "a", screen: ScreenInfo(w: 1, h: 1, dpr: 1), auth: .ask).json["auth"] as? NSDictionary, ["kind": "ask"])
+    }
+
+    func testComputersFindAndInvite() throws {
+        let all = try examples(), asks = try XCTUnwrap(all["nearby"] as? [String: Any]), answers = try XCTUnwrap(all["nearbyAnswer"] as? [String: Any])
+        let read = { (n: String) in BeaconMessage(try JSONSerialization.data(withJSONObject: XCTUnwrap(asks[n]))) }
+        XCTAssertEqual(try read("who"), .who)
+        XCTAssertEqual(try read("invite"), .invite(host: "Studio Mac", port: 47800, token: "00112233445566778899aabbccddeeff"))
+        XCTAssertNil(BeaconMessage(Data(#"{"t":"invite","host":"x","port":99999,"token":"a"}"#.utf8)))
+        XCTAssertEqual(BeaconMessage.screen(name: "Kitchen iPad", kind: "ipad") as NSDictionary, answers["screen"] as? NSDictionary)
+        XCTAssertEqual(BeaconMessage.coming as NSDictionary, answers["coming"] as? NSDictionary)
+        XCTAssertEqual(BeaconMessage.no as NSDictionary, answers["no"] as? NSDictionary)
+        XCTAssertEqual(Beacon.nearby("192.168.1.5"), "192.168.1.5")
+        XCTAssertEqual(Beacon.nearby("::ffff:172.20.10.2"), "172.20.10.2")
+        for far in ["8.8.8.8", "100.81.109.18", "fe80::1"] { XCTAssertNil(Beacon.nearby(NWEndpoint.Host(far)), far) }
     }
 
     func testTunnelBytes() throws {

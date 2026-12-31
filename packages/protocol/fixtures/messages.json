@@ -25,6 +25,15 @@
     "notice": { "t": "notice", "text": "Showing a copy of the main screen" },
     "bye": { "t": "bye", "reason": "Sharing was turned off on the computer." }
   },
+  "nearby": {
+    "who": { "t": "who" },
+    "invite": { "t": "invite", "host": "Studio Mac", "port": 47800, "token": "00112233445566778899aabbccddeeff" }
+  },
+  "nearbyAnswer": {
+    "screen": { "t": "screen", "name": "Kitchen iPad", "kind": "ipad" },
+    "coming": { "t": "coming" },
+    "no": { "t": "no" }
+  },
   "bytes": {
     "tunnel-hello-47800": "4453504e0100bab8",
     "tunnel-open-47800": "4453504e0101bab8",

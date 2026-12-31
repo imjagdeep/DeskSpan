@@ -1,6 +1,6 @@
 [package]
 name = "deskspan"
-version = "0.1.0"
+version = "0.1.1"
 description = "Use a phone, tablet or another computer as a second screen"
 license = "MIT"
 edition = "2021"

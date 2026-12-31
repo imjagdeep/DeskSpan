@@ -75,6 +75,8 @@ final class Session: NSObject, ObservableObject {
         self.address = address
         let saved = known ?? paired.first { $0.address == address }
         auth = token.map(Auth.token) ?? saved.map { .device(id: $0.id, key: $0.key) }
+        // New here: no code, the computer just asks its user.
+        if auth == nil { auth = .ask }
         host = saved?.host ?? service ?? address.text
         self.service = service ?? saved?.service
         open()
@@ -169,10 +171,15 @@ final class Session: NSObject, ObservableObject {
     private func handle(_ m: Inbound) async {
         switch m {
         case .needCode:
-            // The link was used, or the computer forgot this device.
+            // The link was used, or the computer forgot this device: ask there.
             if case let .device(id, _)? = auth, let old = paired.first(where: { $0.id == id }) { forget(old) }
-            auth = nil
-            phase = .code(message: nil)
+            if auth == .ask {
+                auth = nil
+                phase = .code(message: nil)
+            } else {
+                auth = .ask
+                hello()
+            }
         case let .wrongCode(left):
             phase = .code(message: left > 0 ? "That code didn't match. \(left) \(left == 1 ? "try" : "tries") left." : "The computer made a new code. Type the new one.")
         case .wait:

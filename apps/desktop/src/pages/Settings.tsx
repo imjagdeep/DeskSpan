@@ -123,7 +123,7 @@ export function SettingsPage() {
             <input type="checkbox" checked={s.start_on_launch} onChange={(e) => void save({ start_on_launch: e.target.checked })} />
             <span>
               Start sharing when DeskSpan starts
-              <span className="muted small block">Devices you've allowed can then connect without you opening DeskSpan first.</span>
+              <span className="muted small block">Phones and tablets then find this computer by themselves. A new one still needs your yes.</span>
             </span>
           </label>
           {startup !== null && (

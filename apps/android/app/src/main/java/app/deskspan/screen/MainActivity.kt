@@ -26,6 +26,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import app.deskspan.screen.ui.DarkColors
 import app.deskspan.screen.ui.HomePage
+import app.deskspan.screen.ui.InviteQuestion
 import app.deskspan.screen.ui.LightColors
 import app.deskspan.screen.ui.LocalDesk
 import app.deskspan.screen.ui.ScreenPage
@@ -34,9 +35,10 @@ import app.deskspan.screen.ui.StatusPage
 class MainActivity : ComponentActivity() {
     private lateinit var session: Session
     private lateinit var finder: Finder
+    private lateinit var beacon: Beacon
 
     private val askForNetwork = registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
-        if (allowed) finder.start()
+        if (allowed) look()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -45,6 +47,7 @@ class MainActivity : ComponentActivity() {
         val name = Settings.Global.getString(contentResolver, Settings.Global.DEVICE_NAME) ?: Build.MODEL
         session = Session(applicationContext, lifecycleScope, name)
         finder = Finder(applicationContext, lifecycleScope)
+        beacon = Beacon(applicationContext, lifecycleScope, name)
         measure()
         if (savedInstanceState == null) follow(intent)
         setContent {
@@ -57,7 +60,16 @@ class MainActivity : ComponentActivity() {
                     when {
                         session.phase == Phase.Live && track != null -> ScreenPage(session, track)
                         session.phase != Phase.Idle -> StatusPage(session)
-                        else -> HomePage(session, finder)
+                        else -> HomePage(session, finder, name)
+                    }
+                    beacon.invite?.let { i ->
+                        val known = session.paired.any { it.address == i.address }
+                        // Paired before and at the same address: no question.
+                        if (known && session.phase == Phase.Idle) {
+                            LaunchedEffect(i) { answer(true) }
+                        } else {
+                            InviteQuestion(i.host, ::answer)
+                        }
                     }
                 }
             }
@@ -70,12 +82,24 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= 37 && checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED) {
             askForNetwork.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
         } else {
-            finder.start()
+            look()
         }
+    }
+
+    private fun look() {
+        finder.start()
+        beacon.start()
+    }
+
+    private fun answer(yes: Boolean) {
+        val i = beacon.answer(yes) ?: return
+        val known = session.paired.firstOrNull { it.address == i.address }
+        session.connect(i.address, token = if (known == null) i.token else null, known = known, service = i.host)
     }
 
     override fun onStop() {
         finder.stop()
+        beacon.stop()
         super.onStop()
     }
 
