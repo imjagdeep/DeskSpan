@@ -86,19 +86,17 @@ mod sys {
         modes: Vec<DISPLAYCONFIG_MODE_INFO>,
     }
 
-    fn query() -> Result<Config, String> {
+    fn query(which: QUERY_DISPLAY_CONFIG_FLAGS) -> Result<Config, String> {
         for _ in 0..3 {
             let (mut np, mut nm) = (0u32, 0u32);
-            if unsafe { GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut np, &mut nm) }
-                != ERROR_SUCCESS
-            {
+            if unsafe { GetDisplayConfigBufferSizes(which, &mut np, &mut nm) } != ERROR_SUCCESS {
                 return Err("Windows didn't report the displays".into());
             }
             let mut paths = vec![DISPLAYCONFIG_PATH_INFO::default(); np as usize];
             let mut modes = vec![DISPLAYCONFIG_MODE_INFO::default(); nm as usize];
             let r = unsafe {
                 QueryDisplayConfig(
-                    QDC_ONLY_ACTIVE_PATHS,
+                    which,
                     &mut np,
                     paths.as_mut_ptr(),
                     &mut nm,
@@ -164,10 +162,10 @@ mod sys {
     }
 
     pub fn layout() -> Result<Layout, String> {
-        let c = query()?;
+        let c = query(QDC_ONLY_ACTIVE_PATHS)?;
         let mut screens = Vec::new();
         // Several targets on one source = duplicated.
-        let mut first_on_source: Vec<(u32, String)> = Vec::new();
+        let mut first_on_source: Vec<((i32, u32, u32), String)> = Vec::new();
         for p in &c.paths {
             let Some(m) = c.modes.get(source_index(p)) else {
                 continue;
@@ -178,7 +176,9 @@ mod sys {
             let sm = unsafe { m.Anonymous.sourceMode };
             let (name, tech) = name_of(p);
             let id = id_of(p);
-            let key = p.sourceInfo.id;
+            // Every graphics device counts its sources from 0.
+            let a = p.sourceInfo.adapterId;
+            let key = (a.HighPart, a.LowPart, p.sourceInfo.id);
             let mirror_of = first_on_source
                 .iter()
                 .find(|(k, _)| *k == key)
@@ -217,8 +217,69 @@ mod sys {
         })
     }
 
+    /// The name programs know a screen by (like \\.\DISPLAY3).
+    fn device_name(p: &DISPLAYCONFIG_PATH_INFO) -> Option<String> {
+        let mut n = DISPLAYCONFIG_SOURCE_DEVICE_NAME::default();
+        n.header.r#type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+        n.header.size = std::mem::size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>() as u32;
+        n.header.adapterId = p.sourceInfo.adapterId;
+        n.header.id = p.sourceInfo.id;
+        if unsafe { DisplayConfigGetDeviceInfo(&mut n.header) } != 0 {
+            return None;
+        }
+        let end = n.viewGdiDeviceName.iter().position(|&c| c == 0)?;
+        Some(String::from_utf16_lossy(&n.viewGdiDeviceName[..end]))
+    }
+
+    /// Switch DeskSpan's own monitor on (exactly one, whatever Windows
+    /// remembers about it) or off. On: its device name once it shows; None
+    /// while Windows is still at it, so call again.
+    pub fn own_screen(on: bool) -> Result<Option<String>, String> {
+        let ours = |p: &DISPLAYCONFIG_PATH_INFO| super::label_for_name(&name_of(p).0).is_some();
+        let mut c = query(QDC_ONLY_ACTIVE_PATHS)?;
+        let (mine, mut paths): (Vec<_>, Vec<_>) = c.paths.iter().copied().partition(ours);
+        match (on, mine.as_slice()) {
+            (true, [one]) => return Ok(device_name(one)),
+            (false, []) => return Ok(None),
+            (true, []) => {
+                let all = query(QDC_ALL_PATHS)?;
+                let Some(mut p) = all
+                    .paths
+                    .into_iter()
+                    .find(|p| p.targetInfo.targetAvailable.as_bool() && ours(p))
+                else {
+                    return Ok(None); // not plugged in yet
+                };
+                // Windows picks the size and the place.
+                p.sourceInfo.Anonymous.modeInfoIdx = DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
+                p.targetInfo.Anonymous.modeInfoIdx = DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
+                p.flags |= DISPLAYCONFIG_PATH_ACTIVE;
+                paths.push(p);
+            }
+            // The driver installed twice plugs in two.
+            (true, [first, ..]) => paths.push(*first),
+            // Never switch off the only screen.
+            (false, _) if paths.is_empty() => return Ok(None),
+            (false, _) => {}
+        }
+        c.paths = paths;
+        let r = unsafe {
+            SetDisplayConfig(
+                Some(&c.paths),
+                Some(&c.modes),
+                SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_ALLOW_CHANGES,
+            )
+        };
+        if r != 0 {
+            return Err(format!(
+                "Windows couldn't switch the extra screen (error {r})"
+            ));
+        }
+        Ok(None)
+    }
+
     pub fn arrange(places: &[Place]) -> Result<(), String> {
-        let mut c = query()?;
+        let mut c = query(QDC_ONLY_ACTIVE_PATHS)?;
         for p in c.paths.clone() {
             let id = id_of(&p);
             let Some(place) = places.iter().find(|x| x.id == id) else {
@@ -441,6 +502,9 @@ mod sys {
         )
     }
 }
+
+#[cfg(windows)]
+pub use sys::own_screen;
 
 pub fn layout() -> Result<Layout, String> {
     sys::layout()

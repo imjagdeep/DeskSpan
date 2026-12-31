@@ -13,7 +13,6 @@
 //! First version: one extended device at a time; more devices mirror.
 
 use crate::media::DisplayPlan;
-use std::collections::HashSet;
 use std::io::Write;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -107,6 +106,9 @@ try {{
   Set-Content -Path '{CONFIG_DIR}\vdd_settings.xml' -Value $xml -Encoding UTF8
   & icacls '{CONFIG_DIR}' /grant '*S-1-5-32-545:(OI)(CI)M' | Out-Null
   $arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') {{ 'ARM64' }} else {{ 'x64' }}
+  # Already there but stopped: start it, never add a second one.
+  $old = @(Get-CimInstance Win32_PnPEntity | Where-Object {{ $_.HardwareID -contains 'Root\MttVDD' }})
+  if ($old.Count -gt 0) {{ & pnputil /enable-device $old[0].DeviceID | Out-Null; & pnputil /restart-device $old[0].DeviceID | Out-Null; Start-Sleep -Seconds 5; exit 0 }}
   # The driver project's own install command (devcon style).
   $inst = Start-Process -FilePath (Join-Path $tmp "$arch\nefconw.exe") -Wait -PassThru -WorkingDirectory $tmp -ArgumentList 'install','.\VirtualDisplayDriver\MttVDD.inf','Root\MttVDD'
   Start-Sleep -Seconds 5
@@ -164,35 +166,59 @@ pub fn create(plan: DisplayPlan) -> Result<u32, String> {
             "the Windows display driver isn't installed (DeskSpan › Home › Extend Desktop)".into(),
         );
     }
-    let before: HashSet<u32> = monitor_ids();
     // Windows has no Retina-style backing here: the desktop gets the
     // plan's point size, the phone scales it up.
     let (w, h) = (plan.points_w, plan.points_h);
     write_settings(1, w, h)?;
-    command("SETDISPLAYCOUNT 1")?;
-    let until = Instant::now() + Duration::from_secs(10);
+    let made = command("SETDISPLAYCOUNT 1").and_then(|()| wait_for_screen());
+    match &made {
+        Ok(id) => tracing::info!("virtual monitor {id}: {w}x{h}"),
+        Err(_) => remove(),
+    }
+    made
+}
+
+/// Switch the new monitor on: Windows leaves it off when it remembers it
+/// that way. Its xcap monitor id once it has stayed for a second (the driver
+/// first unplugs what was there).
+fn wait_for_screen() -> Result<u32, String> {
+    let until = Instant::now() + Duration::from_secs(12);
+    let mut same: (Option<u32>, u32) = (None, 0);
+    let mut problem = None;
     while Instant::now() < until {
         std::thread::sleep(Duration::from_millis(300));
-        let now = monitor_ids();
-        if let Some(id) = now.difference(&before).next() {
-            tracing::info!("virtual monitor {id}: {w}x{h}");
-            return Ok(*id);
+        let found = match crate::screens::own_screen(true) {
+            Ok(name) => name.and_then(|n| monitor_id(&n)),
+            Err(e) => {
+                problem = Some(e);
+                None
+            }
+        };
+        same = match found {
+            Some(_) if found == same.0 => (found, same.1 + 1),
+            _ => (found, 0),
+        };
+        if let (Some(id), 3..) = same {
+            return Ok(id);
         }
     }
-    Err("Windows didn't add the extra monitor".into())
+    Err(problem.unwrap_or_else(|| "Windows didn't add the extra monitor".into()))
 }
 
 /// Take the virtual monitor away again.
 pub fn remove() {
+    if let Err(e) = crate::screens::own_screen(false) {
+        tracing::warn!("{e}");
+    }
     if let Err(e) = command("SETDISPLAYCOUNT 0") {
         tracing::warn!("removing the virtual monitor: {e}");
     }
 }
 
-fn monitor_ids() -> HashSet<u32> {
-    xcap::Monitor::all()
-        .map(|all| all.iter().filter_map(|m| m.id().ok()).collect())
-        .unwrap_or_default()
+fn monitor_id(device: &str) -> Option<u32> {
+    let all = xcap::Monitor::all().ok()?;
+    let it = all.iter().find(|m| m.name().is_ok_and(|n| n == device))?;
+    it.id().ok()
 }
 
 #[cfg(test)]
@@ -207,6 +233,38 @@ mod tests {
         let out = replace_between(&out, "<resolutions>", "</resolutions>", "X");
         assert!(out.contains("<resolutions>X</resolutions>"));
         assert_eq!(replace_between("abc", "<x>", "</x>", "y"), "abc");
+    }
+
+    /// Changes this computer's screens for a moment; needs the driver.
+    #[test]
+    #[ignore = "needs a Windows desktop with the driver"]
+    fn really_extends() {
+        let plan = DisplayPlan {
+            points_w: 1180,
+            points_h: 820,
+            scale: 2,
+        };
+        let ours = || {
+            let l = crate::screens::layout().unwrap();
+            println!("{} {:?}", l.mode, l.screens);
+            l.screens
+                .into_iter()
+                .filter(|s| s.deskspan)
+                .collect::<Vec<_>>()
+        };
+        for _ in 0..2 {
+            let began = Instant::now();
+            let id = create(plan).unwrap();
+            println!("monitor {id} after {:?}", began.elapsed());
+            let mine = ours();
+            assert_eq!(mine.len(), 1);
+            assert_eq!((mine[0].w, mine[0].h), (1180, 820));
+            assert_eq!(mine[0].mirror_of, None);
+            assert!(crate::video::has_size(id));
+            remove();
+            std::thread::sleep(Duration::from_secs(2));
+            assert!(ours().is_empty());
+        }
     }
 
     #[test]

@@ -207,6 +207,9 @@ async fn open_viewer(
     show_viewer(&app, shown, &address, None)
 }
 
+/// The page's title while its picture wants the whole screen (receiver/src/main.ts).
+const FULL_SCREEN_TITLE: &str = "DeskSpan (full screen)";
+
 /// Its screen page in a window; `token` when it invited this computer.
 fn show_viewer(app: &AppHandle, shown: &str, address: &str, token: Option<&str>) -> CmdResult<()> {
     use tauri::{WebviewUrl, WebviewWindowBuilder};
@@ -214,7 +217,8 @@ fn show_viewer(app: &AppHandle, shown: &str, address: &str, token: Option<&str>)
     let me = discover::display_name();
     let mut url = tauri::Url::parse_with_params(
         &format!("http://{address}/"),
-        &[("viewer", "1"), ("name", me.as_str())],
+        // full=1: this window goes full screen when the page asks (below).
+        &[("viewer", "1"), ("full", "1"), ("name", me.as_str())],
     )
     .map_err(|e| format!("cannot open {address}: {e}"))?;
     url.set_fragment(token.map(|t| format!("t={t}")).as_deref());
@@ -235,13 +239,28 @@ fn show_viewer(app: &AppHandle, shown: &str, address: &str, token: Option<&str>)
         let _ = w.show();
         return w.set_focus().map_err(|e| e.to_string());
     }
-    WebviewWindowBuilder::new(app, &label, WebviewUrl::External(url))
+    let window = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(url))
         .title(format!("{shown} — DeskSpan"))
         .inner_size(1280.0, 800.0)
         .min_inner_size(480.0, 320.0)
         .center()
+        // The page belongs to the other computer, so it can't use our
+        // commands. Its title says whether the picture wants the whole screen
+        // (a web page's own full screen only fills the window on Windows).
+        .on_document_title_changed(|w, title| {
+            if let Err(e) = w.set_fullscreen(title == FULL_SCREEN_TITLE) {
+                tracing::warn!("full screen: {e}");
+            }
+        })
         .build()
         .map_err(|e| format!("cannot open the window: {e}"))?;
+    let view = window.clone();
+    window.on_window_event(move |e| {
+        // Left another way (the green button on a Mac): the page's button follows.
+        if let (tauri::WindowEvent::Resized(_), Ok(full)) = (e, view.is_fullscreen()) {
+            let _ = view.eval(format!("window.deskspanFull?.({full})"));
+        }
+    });
     Ok(())
 }
 

@@ -19,6 +19,8 @@ const HOST = (() => {
 // the screen already, and ?name= is that computer's name.
 const PARAMS = new URLSearchParams(location.search);
 const IN_APP = PARAMS.get("viewer") === "1";
+/** ...in a window that goes full screen when the title asks (lib.rs). */
+const APP_FULL = IN_APP && PARAMS.get("full") === "1";
 const APP_NAME = (PARAMS.get("name") ?? "").slice(0, 60);
 const video = $<HTMLVideoElement>("screen");
 const last = $<HTMLCanvasElement>("last");
@@ -124,7 +126,14 @@ function show(v: View) {
     hideBar();
     handle.hidden = true;
     first.hidden = true;
-    if (v.k === "ended") releaseWake();
+    if (v.k === "ended") {
+      releaseWake();
+      // Nothing to see any more: give the screen back, and fill it next time.
+      if (appFull) {
+        askAppFull(false);
+        offered = false;
+      }
+    }
   }
 }
 
@@ -441,12 +450,38 @@ function enterFullScreen() {
   else el.webkitRequestFullscreen?.();
 }
 
+const PLAIN_TITLE = document.title;
+let appFull = false;
+function setAppFull(on: boolean) {
+  appFull = on;
+  document.title = on ? "DeskSpan (full screen)" : PLAIN_TITLE;
+  marksFull();
+}
+if (APP_FULL) {
+  // The window says so when it changed another way.
+  (window as Window & { deskspanFull?: (on: boolean) => void }).deskspanFull = (on) => {
+    // Still on its way there: the first sizes come before it is full.
+    if (on || Date.now() - asked > 1500) setAppFull(on);
+  };
+}
+let asked = 0;
+function askAppFull(on: boolean) {
+  asked = Date.now();
+  setAppFull(on);
+}
+
 const wantsFull = () => !IN_APP && canFullScreen() && !inFullScreen();
-fullBtn.hidden = !canFullScreen();
+fullBtn.hidden = !APP_FULL && !canFullScreen();
 
 /** Browsers only go full screen after a tap, so offer one big button, once. */
 let offered = false;
 function offerFirstTap() {
+  if (APP_FULL) {
+    // An app may just do it. Left once, it stays a window.
+    if (!offered) askAppFull(true);
+    offered = true;
+    return;
+  }
   first.hidden = offered || !wantsFull();
   first.textContent = "Tap for full screen";
   offered = true;
@@ -458,12 +493,13 @@ first.addEventListener("click", () => {
   if (wantsFull()) enterFullScreen();
 });
 function marksFull() {
-  fullBtn.setAttribute("aria-label", document.fullscreenElement ? "Leave full screen" : "Full screen");
+  fullBtn.setAttribute("aria-label", appFull || document.fullscreenElement ? "Leave full screen" : "Full screen");
 }
 document.addEventListener("fullscreenchange", marksFull);
 marksFull();
 
 fullBtn.addEventListener("click", () => {
+  if (APP_FULL) return askAppFull(!appFull);
   if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
   else enterFullScreen();
 });
@@ -581,7 +617,14 @@ video.addEventListener("contextmenu", (e) => e.preventDefault());
 const MAC_KEYBOARD = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 const keysDown = new Set<string>();
 function keyEvent(e: KeyboardEvent, kind: "d" | "u") {
-  if (!live() || !control || !touchOn || !e.code) return;
+  // F11 always switches; Esc leaves, unless it belongs to the other computer.
+  const theirs = live() && control && touchOn;
+  if (APP_FULL && kind === "d" && (e.code === "F11" || (e.code === "Escape" && appFull && !theirs))) {
+    e.preventDefault();
+    if (!e.repeat) askAppFull(!appFull);
+    return;
+  }
+  if (!theirs || !e.code) return;
   // The page's own fields (the code form) keep their keys.
   if (e.target instanceof HTMLInputElement) return;
   // A button reached with the keyboard is pressed here, not there.
