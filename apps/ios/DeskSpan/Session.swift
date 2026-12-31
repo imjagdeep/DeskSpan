@@ -1,7 +1,6 @@
 // One connection to a computer: pairing and signalling over a WebSocket, then
 // the picture, sound and input over WebRTC (decoded by VideoToolbox).
 
-import AVFAudio
 import SwiftUI
 import WebRTC
 
@@ -85,13 +84,9 @@ final class Session: NSObject, ObservableObject {
 
     private static let factory: RTCPeerConnectionFactory = {
         RTCInitializeSSL()
-        // Sound only comes in: never touch the microphone.
-        let sound = RTCAudioSessionConfiguration.webRTC()
-        sound.category = AVAudioSession.Category.playback.rawValue
-        sound.categoryOptions = .mixWithOthers
-        sound.mode = AVAudioSession.Mode.moviePlayback.rawValue
-        RTCAudioSessionConfiguration.setWebRTC(sound)
-        let f = RTCPeerConnectionFactory(encoderFactory: nil, decoderFactory: RTCDefaultVideoDecoderFactory())
+        // Sound only comes in: never touch the microphone (see Speaker).
+        let f = RTCPeerConnectionFactory(
+            encoderFactory: nil, decoderFactory: RTCDefaultVideoDecoderFactory(), audioDevice: Speaker())
         // The USB cable's end is this device's loopback.
         let o = RTCPeerConnectionFactoryOptions()
         o.ignoreLoopbackNetworkAdapter = false
