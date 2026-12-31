@@ -38,6 +38,8 @@ use tokio::sync::{mpsc, oneshot};
 
 /// A QR link or code works this long, once.
 const PAIRING_TTL: Duration = Duration::from_secs(10 * 60);
+/// How long an invited device has to say yes and connect.
+const INVITE_TTL: Duration = Duration::from_secs(90);
 /// Wrong codes before a new code is made.
 const MAX_WRONG: u32 = 5;
 /// How long the user has to answer "Allow this device?".
@@ -69,6 +71,23 @@ impl Pairing {
     fn expired(&self) -> bool {
         self.made.elapsed() > PAIRING_TTL
     }
+}
+
+/// A device picked from the list here: it may come in without asking again.
+struct Invite {
+    token: String,
+    ip: IpAddr,
+    control: bool,
+    made: Instant,
+}
+
+/// Works once, soon, and only from the device it was sent to.
+fn take_invite(list: &mut Vec<Invite>, token: &str, from: IpAddr) -> Option<Invite> {
+    list.retain(|i| i.made.elapsed() < INVITE_TTL);
+    let i = list
+        .iter()
+        .position(|i| i.ip == from && secret::same(token, &i.token))?;
+    Some(list.remove(i))
 }
 
 struct Request {
@@ -134,6 +153,7 @@ pub enum MediaEvent {
 struct Inner {
     devices: Devices,
     pairing: Option<Pairing>,
+    invites: Vec<Invite>,
     requests: Vec<Request>,
     sessions: HashMap<u64, Session>,
     next_session: u64,
@@ -220,6 +240,7 @@ impl Hub {
             inner: Mutex::new(Inner {
                 devices: Devices::load(data_dir),
                 pairing: None,
+                invites: Vec::new(),
                 requests: Vec::new(),
                 sessions: HashMap::new(),
                 next_session: 1,
@@ -532,6 +553,7 @@ impl Hub {
                 });
             }
             g.pairing = None;
+            g.invites.clear();
             gone
         };
         // Phones on the cable: their page connection is gone too.
@@ -554,6 +576,26 @@ impl Hub {
         }
         self.changed();
         Ok(())
+    }
+
+    /// A one-time token for a device the user picked here, and the port.
+    pub fn invite(&self, ip: IpAddr, control: bool) -> Result<(u16, String), String> {
+        let mut g = self.lock();
+        let port = g.running.as_ref().ok_or("start sharing first")?.port;
+        let token = secret::random_hex(16)?;
+        // A second click replaces the first.
+        g.invites.retain(|i| i.ip != ip);
+        g.invites.push(Invite {
+            token: token.clone(),
+            ip,
+            control,
+            made: Instant::now(),
+        });
+        Ok((port, token))
+    }
+
+    pub fn withdraw_invite(&self, token: &str) {
+        self.lock().invites.retain(|i| i.token != token);
     }
 
     /// The user's answer to "Allow this device?".
@@ -815,6 +857,11 @@ impl Hub {
             self.changed();
         }
         Err(Outbound::WrongCode { left })
+    }
+
+    fn drop_requests(&self, address: &str) {
+        self.lock().requests.retain(|r| r.address != address);
+        self.changed();
     }
 
     /// Show "Allow <name>?" on the computer and wait for the answer.
@@ -1245,7 +1292,13 @@ async fn receiver(hub: Arc<Hub>, socket: WebSocket, addr: SocketAddr, local: IpA
                 }
             }
         }
-        if let Auth::Ask = auth {
+        let invite = match &auth {
+            Auth::Token { token } => take_invite(&mut hub.lock().invites, token, addr.ip()),
+            _ => None,
+        };
+        if invite.is_some() {
+            // Picked on this computer: nothing more to ask.
+        } else if let Auth::Ask = auth {
             // No code: one question at a time per address, so nobody can
             // flood the screen with requests.
             let asking = hub.lock().requests.iter().any(|r| r.address == address);
@@ -1260,8 +1313,25 @@ async fn receiver(hub: Arc<Hub>, socket: WebSocket, addr: SocketAddr, local: IpA
             say(&reply);
             continue;
         }
-        say(&Outbound::Wait);
-        let decision = hub.ask(&devices::clean_name(&name), &address, viewer).await;
+        let decision = match invite {
+            Some(i) => Decision {
+                allow: true,
+                control: i.control,
+            },
+            None => {
+                say(&Outbound::Wait);
+                let clean = devices::clean_name(&name);
+                tokio::select! {
+                    d = hub.ask(&clean, &address, viewer) => d,
+                    // It gave up: the question goes too, so it can ask again.
+                    () = closed(&mut stream) => {
+                        hub.drop_requests(&address);
+                        writer.abort();
+                        return;
+                    }
+                }
+            }
+        };
         if !decision.allow {
             say(&Outbound::Denied);
             say(&Outbound::Bye {
@@ -1406,6 +1476,11 @@ async fn receiver(hub: Arc<Hub>, socket: WebSocket, addr: SocketAddr, local: IpA
     hub.changed();
 }
 
+/// Ends when the device closes the connection.
+async fn closed(stream: &mut futures_util::stream::SplitStream<WebSocket>) {
+    while next_message(stream).await.is_some() {}
+}
+
 /// The next message we understand; None when the socket closes. Unknown or
 /// broken messages are skipped.
 async fn next_message(
@@ -1441,6 +1516,29 @@ mod tests {
         }
         for no in ["100.78.249.4", "172.32.0.1", "8.8.8.8", "127.0.0.1"] {
             assert!(!is_private_lan(no.parse().unwrap()), "{no}");
+        }
+    }
+
+    #[test]
+    fn an_invite_works_once_and_only_from_its_device() {
+        let ip = |n| IpAddr::V4(Ipv4Addr::new(192, 168, 1, n));
+        let fresh = |token: &str| Invite {
+            token: token.into(),
+            ip: ip(7),
+            control: true,
+            made: Instant::now(),
+        };
+        let mut list = vec![fresh("aa")];
+        assert!(take_invite(&mut list, "aa", ip(8)).is_none());
+        assert!(take_invite(&mut list, "bb", ip(7)).is_none());
+        assert!(take_invite(&mut list, "aa", ip(7)).is_some_and(|i| i.control));
+        assert!(take_invite(&mut list, "aa", ip(7)).is_none());
+        if let Some(old) = Instant::now().checked_sub(INVITE_TTL) {
+            list.push(Invite {
+                made: old,
+                ..fresh("cc")
+            });
+            assert!(take_invite(&mut list, "cc", ip(7)).is_none());
         }
     }
 

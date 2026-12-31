@@ -24,6 +24,9 @@ import java.net.Socket
 import java.util.concurrent.Executor
 import kotlin.coroutines.resume
 
+/** Without the " (2)" the network adds when a name was still in use. */
+fun shownName(name: String) = name.replace(Regex(""" \(\d+\)$"""), "")
+
 /** DeskSpan computers sharing on this network, and the one on the USB cable. */
 class Finder(context: Context, private val scope: CoroutineScope) {
     private val nsd = context.getSystemService(NsdManager::class.java)

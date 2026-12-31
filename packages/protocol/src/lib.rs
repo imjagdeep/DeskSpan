@@ -152,6 +152,38 @@ pub enum Outbound<'a> {
     },
 }
 
+/// The screen apps listen here while they are open, so a computer can find
+/// them (`_deskspan-screen._tcp`, or by trying the addresses of a small
+/// network) and invite them. One JSON line each way.
+pub const NEARBY_PORT: u16 = 47111;
+
+/// From a computer to a screen app nearby.
+#[derive(Debug, Serialize)]
+#[serde(tag = "t", rename_all = "kebab-case")]
+pub enum Nearby<'a> {
+    /// Are you a DeskSpan screen?
+    Who,
+    /// Come and be a screen: connect to `port` here with this one-time token.
+    Invite {
+        host: &'a str,
+        port: u16,
+        token: &'a str,
+    },
+}
+
+#[derive(Debug, PartialEq, Deserialize)]
+#[serde(tag = "t", rename_all = "kebab-case")]
+pub enum NearbyAnswer {
+    Screen {
+        name: String,
+        /// "ipad", "iphone" or "android"
+        kind: String,
+    },
+    /// The person said yes; it connects now.
+    Coming,
+    No,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -233,6 +265,32 @@ mod tests {
         for (name, msg) in sent {
             assert_eq!(serde_json::to_value(&msg).unwrap(), want[name], "{name}");
         }
+    }
+
+    #[test]
+    fn finds_and_invites_screens() {
+        let f = fixtures();
+        let invite = Nearby::Invite {
+            host: "Studio Mac",
+            port: 47800,
+            token: "00112233445566778899aabbccddeeff",
+        };
+        assert_eq!(
+            serde_json::to_value(Nearby::Who).unwrap(),
+            f["nearby"]["who"]
+        );
+        assert_eq!(serde_json::to_value(invite).unwrap(), f["nearby"]["invite"]);
+        let read =
+            |n: &str| serde_json::from_value::<NearbyAnswer>(f["nearbyAnswer"][n].clone()).unwrap();
+        assert_eq!(
+            read("screen"),
+            NearbyAnswer::Screen {
+                name: "Kitchen iPad".into(),
+                kind: "ipad".into()
+            }
+        );
+        assert_eq!(read("coming"), NearbyAnswer::Coming);
+        assert_eq!(read("no"), NearbyAnswer::No);
     }
 
     #[test]

@@ -117,7 +117,7 @@ class Session(private val context: Context, private val scope: CoroutineScope, p
         close()
         address = to
         val saved = known ?: paired.firstOrNull { it.address == to }
-        auth = token?.let(Auth::Token) ?: saved?.let { Auth.Device(it.id, it.key) }
+        auth = token?.let(Auth::Token) ?: saved?.let { Auth.Device(it.id, it.key) } ?: Auth.Ask // new here: no code
         host = saved?.host ?: service ?: to.text
         this.service = service ?: saved?.service
         open()
@@ -202,10 +202,15 @@ class Session(private val context: Context, private val scope: CoroutineScope, p
     private fun handle(m: Inbound) {
         when (m) {
             Inbound.NeedCode -> {
-                // The link was used, or the computer forgot this device.
+                // The link was used, or the computer forgot this device: ask there.
                 (auth as? Auth.Device)?.let { a -> paired.firstOrNull { it.id == a.id }?.let(::forget) }
-                auth = null
-                phase = Phase.Code(null)
+                if (auth == Auth.Ask) {
+                    auth = null
+                    phase = Phase.Code(null)
+                } else {
+                    auth = Auth.Ask
+                    hello()
+                }
             }
             is Inbound.WrongCode -> phase = Phase.Code(
                 if (m.left > 0) "That code didn't match. ${m.left} ${if (m.left == 1) "try" else "tries"} left." else "The computer made a new code. Type the new one.",

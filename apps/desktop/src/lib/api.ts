@@ -173,6 +173,8 @@ export interface FoundComputer {
   /** "ip:port", on this computer's network where possible */
   address: string;
   addresses: string[];
+  /** a phone or tablet: "ipad", "iphone", "android" */
+  kind: string | null;
 }
 
 export const api = {
@@ -184,6 +186,10 @@ export const api = {
   appInfo: () => invoke<AppInfo>("app_info"),
   /** DeskSpan computers sharing on the network (takes ~1.5 s). */
   findComputers: () => invoke<FoundComputer[]>("find_computers"),
+  /** Phones and tablets with the DeskSpan app open (takes 1.5 to 5 s). */
+  findScreens: () => invoke<FoundComputer[]>("find_screens"),
+  /** Ask one to be a screen; ends when someone there answered. */
+  inviteScreen: (name: string, address: string, control: boolean) => invoke<void>("invite_screen", { name, address, control }),
   /** Its screen in a DeskSpan window. */
   openViewer: (name: string, address: string) => invoke<void>("open_viewer", { name, address }),
   getSettings: () => invoke<Settings>("get_settings"),
@@ -221,7 +227,7 @@ export const api = {
   setPicture: (id: string, picture: Picture | null) => invoke<void>("device_set_picture", { id, picture }),
   renameDevice: (id: string, name: string) => invoke<void>("device_rename", { id, name }),
 
-  openLink: (id: "site" | "repo" | "issues" | "releases" | "developer" | "screen-permission" | LabToolId) =>
+  openLink: (id: "site" | "repo" | "issues" | "releases" | "developer" | "screen-permission" | "wifi" | "hotspot" | LabToolId) =>
     invoke<void>("open_link", { id }),
   /** The other DeskLab tools and whether each is installed here. */
   desklabTools: () => invoke<LabTool[]>("desklab_tools"),

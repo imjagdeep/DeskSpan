@@ -13,6 +13,8 @@ enum Auth: Equatable {
     case token(String)
     case code(String)
     case device(id: String, key: String)
+    /// No code: the computer asks the person there.
+    case ask
 }
 
 struct Telemetry: Codable, Equatable {
@@ -47,6 +49,7 @@ enum Outbound {
             case let .token(t): a = ["kind": "token", "token": t]
             case let .code(c): a = ["kind": "code", "code": c]
             case let .device(id, key): a = ["kind": "device", "id": id, "key": key]
+            case .ask: a = ["kind": "ask"]
             }
             return ["t": "hello", "name": name, "screen": info(screen), "auth": a, "viewer": false]
         case let .answer(sdp):

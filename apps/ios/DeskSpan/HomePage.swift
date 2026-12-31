@@ -35,13 +35,18 @@ struct HomePage: View {
                     .buttonStyle(.plain)
                 }
 
-                Card("On this network") {
+                Card("Ready to be a screen") {
+                    Text("On your computer, open DeskSpan and choose “\(UIDevice.current.name)”. Or choose the computer here.")
+                        .font(.subheadline).foregroundStyle(Theme.text2)
+                }
+
+                Card("Computers nearby") {
                     if finder.computers.isEmpty {
-                        Text(finder.blocked ? "Turn on Local Network for DeskSpan in Settings, Privacy & Security." : "Looking… Open DeskSpan on the computer and press Start sharing.")
+                        Text(finder.blocked ? "Turn on Local Network for DeskSpan in Settings, Privacy & Security." : "Looking… Open DeskSpan on a computer on the same Wi-Fi. No Wi-Fi? Connect the computer to this device's hotspot.")
                             .font(.subheadline).foregroundStyle(Theme.text2)
                     }
                     ForEach(finder.computers) { c in
-                        Line(title: c.name, detail: resolving == c.id ? "Connecting…" : nil) { open(c) }
+                        Line(title: c.shown, detail: resolving == c.id ? "Connecting…" : nil) { open(c) }
                     }
                 }
 

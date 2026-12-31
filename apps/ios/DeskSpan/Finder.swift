@@ -9,6 +9,8 @@ final class Finder: ObservableObject {
         let name: String
         let endpoint: NWEndpoint
         var id: String { name }
+        /// Without the " (2)" the network adds when a name was still in use.
+        var shown: String { name.replacing(/\ \(\d+\)$/, with: "") }
     }
 
     @Published private(set) var computers: [Computer] = []

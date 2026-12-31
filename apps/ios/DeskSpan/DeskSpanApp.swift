@@ -5,6 +5,7 @@ struct DeskSpanApp: App {
     @StateObject private var tunnel = Tunnel.shared
     @StateObject private var session = Session(tunnel: .shared)
     @StateObject private var finder = Finder()
+    @StateObject private var beacon = Beacon()
     @Environment(\.scenePhase) private var scene
 
     var body: some Scene {
@@ -28,6 +29,16 @@ struct DeskSpanApp: App {
             .environmentObject(session)
             .environmentObject(tunnel)
             .environmentObject(finder)
+            .alert("\(beacon.invite?.host ?? "A computer") wants to use this device as a screen", isPresented: Binding(get: { beacon.invite != nil }, set: { _ in })) {
+                Button("Connect") { if let i = beacon.answer(true) { come(i) } }
+                Button("Not now", role: .cancel) { _ = beacon.answer(false) }
+            } message: {
+                Text("Only connect to a computer you know.")
+            }
+            // Paired before and at the same address: no question.
+            .onChange(of: beacon.invite) { _, i in
+                if let i, !session.active, session.paired.contains(where: { $0.address == i.address }), beacon.answer(true) != nil { come(i) }
+            }
             .onOpenURL { url in
                 // deskspan://192.168.1.5:47800/#t=…
                 let web = url.absoluteString.replacingOccurrences(of: "deskspan://", with: "http://")
@@ -38,14 +49,21 @@ struct DeskSpanApp: App {
                 case .active:
                     tunnel.start()
                     finder.start()
+                    beacon.start()
                 case .background:
                     finder.stop()
+                    beacon.stop()
                     // Its connections go through here; without one, let go.
                     if session.address?.isCable != true || !session.active { tunnel.stop() }
                 default: break
                 }
             }
         }
+    }
+
+    private func come(_ i: Invite) {
+        let known = session.paired.first { $0.address == i.address }
+        session.connect(to: i.address, token: known == nil ? i.token : nil, known: known, service: i.host)
     }
 
     private func measure() {

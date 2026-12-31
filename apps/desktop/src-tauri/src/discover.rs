@@ -14,6 +14,8 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 const SERVICE: &str = "_deskspan._tcp.local.";
+/// Phones and tablets with the DeskSpan app open.
+const SCREENS: &str = "_deskspan-screen._tcp.local.";
 
 /// One DeskSpan computer that is sharing.
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -25,6 +27,8 @@ pub struct Found {
     pub address: String,
     /// Every address it announced, as "ip:port".
     pub addresses: Vec<String>,
+    /// What it is, for a screen: "ipad", "iphone", "android".
+    pub kind: Option<String>,
 }
 
 struct State {
@@ -60,6 +64,19 @@ fn daemon(s: &mut State) -> Result<ServiceDaemon, String> {
 /// else the host name without ".local". No dots: the announcement library
 /// can't answer for an instance name with an escaped dot in it.
 pub fn display_name() -> String {
+    without_number(&full_name()).to_string()
+}
+
+/// "Jag's Mac (2)" → "Jag's Mac": macOS numbers the name when the network
+/// still remembers it from before.
+fn without_number(name: &str) -> &str {
+    name.strip_suffix(')')
+        .and_then(|n| n.rsplit_once(" ("))
+        .filter(|(n, d)| !n.is_empty() && !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
+        .map_or(name, |(n, _)| n)
+}
+
+fn full_name() -> String {
     #[cfg(target_os = "macos")]
     if let Ok(out) = std::process::Command::new("scutil")
         .args(["--get", "ComputerName"])
@@ -149,6 +166,22 @@ pub fn withdraw() {
 /// The DeskSpan computers sharing on the network right now (not this one).
 /// Blocking: listens for up to `wait`.
 pub fn find(wait: Duration) -> Result<Vec<Found>, String> {
+    search(SERVICE, wait)
+}
+
+/// The phones and tablets with the DeskSpan app open. Blocking, as `find`.
+pub fn find_screens(wait: Duration) -> Result<Vec<Found>, String> {
+    search(SCREENS, wait)
+}
+
+struct Seen {
+    name: String,
+    kind: Option<String>,
+    ips: HashSet<Ipv4Addr>,
+    port: u16,
+}
+
+fn search(service: &str, wait: Duration) -> Result<Vec<Found>, String> {
     // One search at a time (the page asks every few seconds).
     static ONE: Mutex<()> = Mutex::new(());
     let _one = ONE.lock().unwrap_or_else(|p| p.into_inner());
@@ -157,9 +190,9 @@ pub fn find(wait: Duration) -> Result<Vec<Found>, String> {
         (daemon(&mut s)?, s.announced.clone())
     };
     let rx = d
-        .browse(SERVICE)
+        .browse(service)
         .map_err(|e| format!("cannot search the network: {e}"))?;
-    let mut by_name: HashMap<String, (String, HashSet<Ipv4Addr>, u16)> = HashMap::new();
+    let mut by_name: HashMap<String, Seen> = HashMap::new();
     let until = Instant::now() + wait;
     while let Some(left) = until.checked_duration_since(Instant::now()) {
         match rx.recv_timeout(left) {
@@ -170,30 +203,38 @@ pub fn find(wait: Duration) -> Result<Vec<Found>, String> {
                 let name = r
                     .get_property_val_str("name")
                     .map(str::to_string)
-                    .unwrap_or_else(|| instance_name(r.get_fullname()));
+                    .unwrap_or_else(|| instance_name(r.get_fullname(), service));
                 let entry = by_name
                     .entry(r.get_fullname().to_string())
-                    .or_insert_with(|| (name, HashSet::new(), r.get_port()));
-                entry.1.extend(r.get_addresses_v4());
-                entry.2 = r.get_port();
+                    .or_insert_with(|| Seen {
+                        name,
+                        kind: r.get_property_val_str("kind").map(str::to_string),
+                        ips: HashSet::new(),
+                        port: 0,
+                    });
+                entry.ips.extend(r.get_addresses_v4());
+                entry.port = r.get_port();
             }
             Ok(_) => {}
             Err(_) => break,
         }
     }
-    let _ = d.stop_browse(SERVICE);
+    let _ = d.stop_browse(service);
     let mine = own_networks();
     let mut out: Vec<Found> = by_name
         .into_values()
-        .filter_map(|(name, ips, port)| {
-            let mut ips: Vec<Ipv4Addr> = ips
+        .filter_map(|seen| {
+            let port = seen.port;
+            let mut ips: Vec<Ipv4Addr> = seen
+                .ips
                 .into_iter()
                 .filter(|ip| !ip.is_loopback() && !ip.is_link_local())
                 .collect();
             ips.sort_by_key(|ip| (!same_network(*ip, &mine), ip.octets()));
             let first = *ips.first()?;
             Some(Found {
-                name,
+                name: seen.name,
+                kind: seen.kind,
                 address: format!("{first}:{port}"),
                 addresses: ips.iter().map(|ip| format!("{ip}:{port}")).collect(),
             })
@@ -204,14 +245,14 @@ pub fn find(wait: Duration) -> Result<Vec<Found>, String> {
 }
 
 /// "Jag's Mac._deskspan._tcp.local." → "Jag's Mac"
-fn instance_name(full: &str) -> String {
-    full.strip_suffix(&format!(".{SERVICE}"))
+fn instance_name(full: &str, service: &str) -> String {
+    full.strip_suffix(&format!(".{service}"))
         .unwrap_or(full)
         .replace("\\.", ".")
 }
 
 /// This computer's IPv4 networks: (address, netmask).
-fn own_networks() -> Vec<(Ipv4Addr, Ipv4Addr)> {
+pub fn own_networks() -> Vec<(Ipv4Addr, Ipv4Addr)> {
     if_addrs::get_if_addrs()
         .map(|all| {
             all.into_iter()
@@ -286,6 +327,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn drops_the_number_from_a_name() {
+        assert_eq!(without_number("Jag's Mac (2)"), "Jag's Mac");
+        for same in ["Jag's Mac", "Mac (old)", "Mac ()", " (2)"] {
+            assert_eq!(without_number(same), same);
+        }
+    }
+
+    #[test]
     fn typed_addresses_get_a_port_and_lose_the_rest() {
         assert_eq!(
             normalize_address("192.168.1.20", 47800).unwrap(),
@@ -340,7 +389,7 @@ mod tests {
     #[test]
     fn instance_names_unescape() {
         assert_eq!(
-            instance_name("Jag\\.s Mac._deskspan._tcp.local."),
+            instance_name("Jag\\.s Mac._deskspan._tcp.local.", SERVICE),
             "Jag.s Mac"
         );
     }

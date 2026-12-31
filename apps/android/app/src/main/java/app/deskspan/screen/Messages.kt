@@ -14,6 +14,9 @@ sealed interface Auth {
     data class Token(val token: String) : Auth
     data class Code(val code: String) : Auth
     data class Device(val id: String, val key: String) : Auth
+
+    /** No code: the computer asks the person there. */
+    data object Ask : Auth
 }
 
 data class Telemetry(
@@ -44,6 +47,7 @@ object Outbound {
                 is Auth.Token -> JSONObject().put("kind", "token").put("token", auth.token)
                 is Auth.Code -> JSONObject().put("kind", "code").put("code", auth.code)
                 is Auth.Device -> JSONObject().put("kind", "device").put("id", auth.id).put("key", auth.key)
+                Auth.Ask -> JSONObject().put("kind", "ask")
             },
         )
 

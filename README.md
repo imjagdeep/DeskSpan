@@ -2,7 +2,7 @@
 
 # DeskSpan
 
-Use a phone, tablet, iPad or spare computer as a second screen for your Windows, macOS or Linux computer: **mirror** or **extend** your desktop over Wi-Fi or a cable, with touch and pen control and sound. The other device uses the DeskSpan app (Android, iPhone, iPad) or just opens a link in its browser.
+Use a phone, tablet, iPad or spare computer as a second screen for your Windows, macOS or Linux computer: **mirror** or **extend** your desktop over Wi-Fi or a cable, with touch and pen control and sound. Open the DeskSpan app on the phone or tablet (Android, iPhone, iPad): it shows up on the computer, and one click connects it. A browser works too, without the app.
 
 Part of **DeskLab**, free tools by the same developer: [getdesklab.com](https://getdesklab.com/).
 

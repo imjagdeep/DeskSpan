@@ -38,6 +38,22 @@ class MessagesTest {
         for ((name, m) in sent) assertEquals(name, plain(all.getJSONObject(name)), plain(JSONObject(m.toString())))
     }
 
+    @Test fun computersFindAndInvite() {
+        val asks = examples.getJSONObject("nearby")
+        val answers = examples.getJSONObject("nearbyAnswer")
+        assertEquals(BeaconMessage.Who, BeaconMessage.parse(asks.getJSONObject("who").toString()))
+        assertEquals(BeaconMessage.Ask("Studio Mac", 47800, "00112233445566778899aabbccddeeff"), BeaconMessage.parse(asks.getJSONObject("invite").toString()))
+        assertNull(BeaconMessage.parse("""{"t":"invite","host":"x","port":99999,"token":"a"}"""))
+        assertNull(BeaconMessage.parse("hello"))
+        assertEquals(plain(answers.getJSONObject("coming")), plain(BeaconMessage.coming()))
+        assertEquals(plain(answers.getJSONObject("no")), plain(BeaconMessage.no()))
+        assertEquals(answers.getJSONObject("screen").keys().asSequence().toSet(), BeaconMessage.screen("a").keys().asSequence().toSet())
+        assertEquals("ask", Outbound.hello("a", ScreenInfo(1, 1, 1.0), Auth.Ask).getJSONObject("auth").getString("kind"))
+        assertEquals("192.168.1.5", BeaconMessage.nearby(java.net.InetAddress.getByName("192.168.1.5")))
+        assertNull(BeaconMessage.nearby(java.net.InetAddress.getByName("8.8.8.8")))
+        assertEquals("Studio Mac", shownName("Studio Mac (2)"))
+    }
+
     /** Comparable: maps, and every number as a double. */
     private fun plain(v: Any?): Any? = when (v) {
         is JSONObject -> v.keys().asSequence().associateWith { plain(v.get(it)) }

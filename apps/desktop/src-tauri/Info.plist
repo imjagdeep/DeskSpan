@@ -21,6 +21,7 @@
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_deskspan._tcp</string>
+		<string>_deskspan-screen._tcp</string>
 	</array>
 </dict>
 </plist>
