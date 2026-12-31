@@ -297,6 +297,48 @@ mod tests {
         assert_eq!(replace_between("abc", "<x>", "</x>", "y"), "abc");
     }
 
+    /// The picture isn't black, and moving the pointer makes a new one.
+    /// Figures only: nothing of the screen is kept.
+    fn shows_pictures(id: u32, x: i32, y: i32) {
+        use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, SetCursorPos};
+        let wait = Duration::from_secs(1);
+        let mut c = crate::wgcap::Capture::start(id, 30).unwrap();
+        let until = Instant::now() + Duration::from_secs(4);
+        let mut newest = None;
+        while Instant::now() < until {
+            if let Some(p) = c.next(Duration::from_millis(200)).unwrap() {
+                newest = Some(p);
+            }
+        }
+        let (still, w, h, _) = newest.expect("no picture");
+        let sum: u64 = still
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|p| u64::from(p[1]))
+            .sum();
+        println!("  {w}x{h}, average brightness {}", sum / u64::from(w * h));
+        assert!(sum / u64::from(w * h) > 5, "black");
+        let mut was = Default::default();
+        unsafe {
+            GetCursorPos(&mut was).unwrap();
+            SetCursorPos(x + 300, y + 300).unwrap();
+        }
+        let moved = c.next(wait).unwrap();
+        let back = unsafe { SetCursorPos(was.x, was.y) };
+        let (moved, ..) = moved.expect("no picture with the pointer");
+        let changed = still
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(moved.as_chunks::<4>().0)
+            .filter(|(a, b)| a != b)
+            .count();
+        println!("  pointer: {changed} pixels changed");
+        assert!(changed > 20);
+        back.unwrap();
+    }
+
     /// Changes this computer's screens for a moment; needs the driver.
     #[test]
     #[ignore = "needs a Windows desktop with the driver"]
@@ -330,6 +372,7 @@ mod tests {
             assert_eq!((mine[0].w, mine[0].h), (w, h));
             assert_eq!(mine[0].mirror_of, None);
             assert!(crate::video::has_size(id));
+            shows_pictures(id, mine[0].x, mine[0].y);
             remove();
             std::thread::sleep(Duration::from_secs(2));
             assert!(ours().is_empty());

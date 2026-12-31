@@ -36,6 +36,8 @@ mod video;
 #[cfg(target_os = "macos")]
 mod vtenc;
 #[cfg(windows)]
+mod wgcap;
+#[cfg(windows)]
 mod winvdd;
 
 use server::{Decision, Hub};

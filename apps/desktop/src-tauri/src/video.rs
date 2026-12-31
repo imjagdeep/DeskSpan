@@ -534,8 +534,9 @@ fn set_bitrate(encoder: &mut openh264::encoder::Encoder, bps: u32) -> Result<(),
 }
 
 /// Where pictures come from. macOS 14+: a continuous ScreenCaptureKit
-/// stream (frames pushed when the screen changes). Otherwise, and if the
-/// stream can't start: one screenshot per frame.
+/// stream (frames pushed when the screen changes); Windows the same through
+/// Windows.Graphics.Capture. Otherwise, and if the stream can't start: one
+/// screenshot per frame.
 enum Source {
     Grab,
     #[cfg(target_os = "macos")]
@@ -543,6 +544,8 @@ enum Source {
         capture: crate::scstream::Capture,
         size: (u32, u32),
     },
+    #[cfg(windows)]
+    Stream(crate::wgcap::Capture),
 }
 
 impl Source {
@@ -560,6 +563,15 @@ impl Source {
                 }
                 Err(e) => tracing::warn!("{e}; using screenshots instead"),
             }
+        }
+        #[cfg(windows)]
+        match _monitor
+            .id()
+            .map_err(|e| format!("screen id: {e}"))
+            .and_then(|id| crate::wgcap::Capture::start(id, _quality.fps()))
+        {
+            Ok(c) => return Source::Stream(c),
+            Err(e) => tracing::warn!("{e}; using screenshots instead"),
         }
         Source::Grab
     }
@@ -585,6 +597,19 @@ impl Source {
                     h: p.h,
                     at: p.at,
                     pixels: Pixels::Native(p),
+                }))
+            }
+            #[cfg(windows)]
+            Source::Stream(capture) => {
+                let Some((rgba, sw, sh, at)) = capture.next(Duration::from_millis(100))? else {
+                    return Ok(None);
+                };
+                let (yuv, w, h) = rgba_to_i420(&rgba, sw, sh, quality.shrink(sw));
+                Ok(Some(Shot {
+                    pixels: Pixels::I420(yuv),
+                    w,
+                    h,
+                    at,
                 }))
             }
         }
