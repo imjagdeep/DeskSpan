@@ -23,8 +23,9 @@ permissions:
   contents: read
 
 env:
-  SIGN: ${{ inputs.sign || false }}
-  VERSION: ${{ inputs.version || '0.0.0' }}
+  # Not plain SIGN and VERSION: the AppImage tool reads those itself.
+  DS_SIGN: ${{ inputs.sign || false }}
+  DS_VERSION: ${{ inputs.version || '0.0.0' }}
 
 jobs:
   desktop:
@@ -69,7 +70,7 @@ jobs:
           API_P8: ${{ secrets.APPLE_API_KEY_P8 }}
         run: |
           put() { { echo "$1<<__END__"; printf '%s\n' "$2"; echo "__END__"; } >> "$GITHUB_ENV"; }
-          if [[ $SIGN == true && -n $TAURI_KEY ]]; then
+          if [[ $DS_SIGN == true && -n $TAURI_KEY ]]; then
             put TAURI_SIGNING_PRIVATE_KEY "$TAURI_KEY"
             put TAURI_SIGNING_PRIVATE_KEY_PASSWORD ""
             echo '{}' > ci.json
@@ -78,7 +79,7 @@ jobs:
             echo '{"bundle":{"createUpdaterArtifacts":false}}' > ci.json
           fi
           [[ $RUNNER_OS == macOS ]] || exit 0
-          if [[ $SIGN == true && -n $CERT ]]; then
+          if [[ $DS_SIGN == true && -n $CERT ]]; then
             put APPLE_CERTIFICATE "$CERT"
             put APPLE_CERTIFICATE_PASSWORD "$CERT_PASSWORD"
             put APPLE_SIGNING_IDENTITY "$IDENTITY"
@@ -95,10 +96,10 @@ jobs:
 
       - name: Build
         env:
-          # The AppImage tool's own old `strip` can't read Ubuntu 24.04's
-          # libraries. Our program is stripped by Cargo already.
+          # The AppImage tool brings an old `strip` that is known to fail on
+          # newer system libraries. Cargo strips our own program already.
           NO_STRIP: "true"
-        run: npm run tauri -w deskspan -- build --verbose --config ../../ci.json ${{ matrix.args }}
+        run: npm run tauri -w deskspan -- build --config ../../ci.json ${{ matrix.args }}
 
       - name: Collect
         run: |
@@ -146,17 +147,17 @@ jobs:
         run: |
           mkdir ../../out
           b=app/build/outputs
-          if [[ $SIGN == true && -n $KEYSTORE_BASE64 ]]; then
+          if [[ $DS_SIGN == true && -n $KEYSTORE_BASE64 ]]; then
             export ANDROID_KEYSTORE="$RUNNER_TEMP/upload.jks"
             printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$ANDROID_KEYSTORE"
             ./gradlew assembleRelease bundleRelease
-            cp $b/apk/release/app-release.apk "../../out/DeskSpan_${VERSION}_android.apk"
-            cp $b/bundle/release/app-release.aab "../../out/DeskSpan_${VERSION}_android.aab"
+            cp $b/apk/release/app-release.apk "../../out/DeskSpan_${DS_VERSION}_android.apk"
+            cp $b/bundle/release/app-release.aab "../../out/DeskSpan_${DS_VERSION}_android.aab"
           else
             # The debug key: installs for testing, can't be updated later.
             ./gradlew assembleDebug bundleRelease
-            cp $b/apk/debug/app-debug.apk "../../out/DeskSpan_${VERSION}_android-test.apk"
-            cp $b/bundle/release/app-release.aab "../../out/DeskSpan_${VERSION}_android-unsigned.aab"
+            cp $b/apk/debug/app-debug.apk "../../out/DeskSpan_${DS_VERSION}_android-test.apk"
+            cp $b/bundle/release/app-release.aab "../../out/DeskSpan_${DS_VERSION}_android-unsigned.aab"
           fi
       - uses: actions/upload-artifact@v4
         with:
@@ -181,9 +182,9 @@ jobs:
           archive() {
             xcodebuild archive -project apps/ios/DeskSpan.xcodeproj -scheme DeskSpan -configuration Release \
               -destination 'generic/platform=iOS' -archivePath DeskSpan.xcarchive \
-              MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD" "$@"
+              MARKETING_VERSION="$DS_VERSION" CURRENT_PROJECT_VERSION="$BUILD" "$@"
           }
-          if [[ $SIGN == true && -n $TEAM && -n $API_P8 ]]; then
+          if [[ $DS_SIGN == true && -n $TEAM && -n $API_P8 ]]; then
             # Apple makes the profile and distribution certificate for this key
             # (it needs the App Manager role or higher, with cloud signing).
             printf '%s' "$API_P8" > "$RUNNER_TEMP/AuthKey.p8"
@@ -193,17 +194,17 @@ jobs:
             plutil -insert method -string app-store-connect options.plist
             plutil -insert teamID -string "$TEAM" options.plist
             xcodebuild -exportArchive -archivePath DeskSpan.xcarchive -exportOptionsPlist options.plist -exportPath export "${auth[@]}"
-            cp export/*.ipa "out/DeskSpan_${VERSION}_ios.ipa"
+            cp export/*.ipa "out/DeskSpan_${DS_VERSION}_ios.ipa"
             name=ios
           else
             archive CODE_SIGNING_ALLOWED=NO
             # Can't be installed as it is: sign it with your own team first.
             mkdir Payload
             cp -R DeskSpan.xcarchive/Products/Applications/DeskSpan.app Payload/
-            zip -qry "out/DeskSpan_${VERSION}_ios-unsigned.ipa" Payload
+            zip -qry "out/DeskSpan_${DS_VERSION}_ios-unsigned.ipa" Payload
             name=ios-unsigned
           fi
-          ditto -c -k --keepParent DeskSpan.xcarchive "out/DeskSpan_${VERSION}_${name}.xcarchive.zip"
+          ditto -c -k --keepParent DeskSpan.xcarchive "out/DeskSpan_${DS_VERSION}_${name}.xcarchive.zip"
       - uses: actions/upload-artifact@v4
         with:
           name: deskspan-ios

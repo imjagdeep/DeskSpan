@@ -4,7 +4,9 @@ name: Release
 # of it succeeds is the release made, with latest.json, which the in-app
 # updater reads (releases/latest/download/latest.json).
 # Store builds (.aab, .ipa) stay run artifacts: they go to Google and Apple,
-# not to downloads. Test-signed and unsigned files are never published.
+# not to downloads. Unsigned files are never published.
+# Versions 0.x are marked as pre-releases; those may carry the test-signed
+# Android app, whose key is new in every build (uninstall before updating).
 on:
   push:
     tags: ["v*"]
@@ -70,6 +72,10 @@ jobs:
               "platforms": {k: {"signature": (files / f"{f}.sig").read_text("utf-8"), "url": base + f} for k, f in updates.items()},
           }
           (files / "latest.json").write_text(json.dumps(feed, indent=2), "utf-8")
-          out = [str(f) for f in sorted(files.iterdir()) if f.suffix not in (".aab", ".ipa") and ".xcarchive" not in f.name and "-test" not in f.name and "unsigned" not in f.name]
-          notes = "Installers for Windows, macOS (Apple silicon and Intel in one) and Linux, and the Android app if it is listed. The macOS app is signed and notarized by Apple. The Windows and Linux builds are not code-signed yet; the README says how to open them the first time."
-          subprocess.run(["gh", "release", "create", tag, "-R", repo, "--title", f"DeskSpan {tag}", "--notes", notes, *out], check=True)
+          early = v.startswith("0.")
+          out = [str(f) for f in sorted(files.iterdir()) if f.suffix not in (".aab", ".ipa") and ".xcarchive" not in f.name and (early or "-test" not in f.name) and "unsigned" not in f.name]
+          notes = "**Early test version.** Expect rough edges, and please report them.\n\n" if early else ""
+          notes += "Installers for Windows, macOS (Apple silicon and Intel in one) and Linux, and the Android app if it is listed. The macOS app is signed and notarized by Apple. The Windows and Linux builds are not code-signed yet; Windows shows a warning the first time (More info, Run anyway)."
+          if any("-test" in f for f in out):
+              notes += "\n\nThe Android file is a test build: to update it later, uninstall it first. The iPhone and iPad app isn't available for download yet; their browser works."
+          subprocess.run(["gh", "release", "create", tag, "-R", repo, "--title", f"DeskSpan {tag}", "--notes", notes, *(["--prerelease"] if early else []), *out], check=True)

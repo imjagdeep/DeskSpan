@@ -6,7 +6,7 @@ Use a phone, tablet, iPad or spare computer as a second screen for your Windows,
 
 Part of **DeskLab**, free tools by the same developer: [getdesklab.com](https://getdesklab.com/).
 
-> **Status: before the first release.** Mirror and extend work over Wi-Fi and by cable, with sound, touch, pen, mouse and keyboard going back on Windows and macOS. The Android and iPhone apps are new and have not been tried on many devices yet. There is no release yet.
+> **Status: early test version.** Downloads are on the [Releases](https://github.com/imjagdeep/DeskSpan/releases) page. Mirror and extend work over Wi-Fi and by cable, with sound, touch, pen, mouse and keyboard going back on Windows and macOS. The Android and iPhone apps are new and have not been tried on real devices yet.
 
 ## How it works
 
@@ -41,7 +41,8 @@ A current browser is enough on the other device. DeskLab Link on the phone's hom
 
 - Hardware encoding, and with it steady 60 and 120 fps ([how and in which order](docs/CAPTURE.md)).
 - Linux: extend, control and sound.
-- Signed Windows installer (SmartScreen), then the first release.
+- Signed Windows installer (SmartScreen).
+- The iPhone and iPad app in the App Store.
 
 ## Develop
 
