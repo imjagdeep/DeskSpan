@@ -58,11 +58,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
             }
         });
     match tray_image() {
-        Some(icon) => {
-            builder = builder
-                .icon(icon)
-                .icon_as_template(cfg!(target_os = "macos"))
-        }
+        Some(icon) => builder = builder.icon_templated(icon),
         None => {
             if let Some(icon) = app.default_window_icon() {
                 builder = builder.icon(icon.clone());

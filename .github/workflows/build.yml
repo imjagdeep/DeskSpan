@@ -1,0 +1,208 @@
+name: Build
+
+# Every installer, kept as run artifacts: .exe, .dmg, .deb/.AppImage, .apk/.aab
+# and the iOS archive. Started by a release (signed), or by hand and by pull
+# requests that touch packaging (unsigned unless asked). Nothing is published.
+# Signing keys: docs/SIGNING.md. Every one is optional: without it that
+# platform's build is unsigned or test-signed, and its file name says so.
+on:
+  workflow_call:
+    inputs:
+      sign: { type: boolean, default: true }
+      version: { type: string, required: true }
+  workflow_dispatch:
+    inputs:
+      sign:
+        description: Sign with the release keys
+        type: boolean
+        default: false
+  pull_request:
+    paths: [".github/**", "apps/desktop/src-tauri/tauri.conf.json", "apps/android/**", "apps/ios/**"]
+
+permissions:
+  contents: read
+
+env:
+  SIGN: ${{ inputs.sign || false }}
+  VERSION: ${{ inputs.version || '0.0.0' }}
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: windows, os: windows-latest, args: "--bundles nsis", targets: "" }
+          - { name: macos, os: macos-latest, args: "--target universal-apple-darwin --bundles app,dmg", targets: "aarch64-apple-darwin,x86_64-apple-darwin" }
+          - { name: linux, os: ubuntu-24.04, args: "--bundles deb,appimage", targets: "" }
+    runs-on: ${{ matrix.os }}
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Linux build dependencies
+        if: runner.os == 'Linux'
+        run: bash .github/linux-deps.sh
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.targets }}
+
+      - uses: swatinem/rust-cache@v2
+
+      - run: npm ci
+
+      # Only the keys that exist: the tools take an empty one for a broken one.
+      - name: Signing keys
+        env:
+          TAURI_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          CERT: ${{ secrets.APPLE_CERTIFICATE }}
+          CERT_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          API_KEY: ${{ secrets.APPLE_API_KEY }}
+          API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          API_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: |
+          put() { { echo "$1<<__END__"; printf '%s\n' "$2"; echo "__END__"; } >> "$GITHUB_ENV"; }
+          if [[ $SIGN == true && -n $TAURI_KEY ]]; then
+            put TAURI_SIGNING_PRIVATE_KEY "$TAURI_KEY"
+            put TAURI_SIGNING_PRIVATE_KEY_PASSWORD ""
+            echo '{}' > ci.json
+          else
+            # Update packages must be signed, so leave them out.
+            echo '{"bundle":{"createUpdaterArtifacts":false}}' > ci.json
+          fi
+          [[ $RUNNER_OS == macOS ]] || exit 0
+          if [[ $SIGN == true && -n $CERT ]]; then
+            put APPLE_CERTIFICATE "$CERT"
+            put APPLE_CERTIFICATE_PASSWORD "$CERT_PASSWORD"
+            put APPLE_SIGNING_IDENTITY "$IDENTITY"
+            if [[ -n $API_P8 ]]; then
+              printf '%s' "$API_P8" > "$RUNNER_TEMP/AuthKey.p8"
+              put APPLE_API_KEY "$API_KEY"
+              put APPLE_API_ISSUER "$API_ISSUER"
+              put APPLE_API_KEY_PATH "$RUNNER_TEMP/AuthKey.p8"
+            fi
+          else
+            # Signed for no one: runs on Apple silicon after right-click, Open.
+            put APPLE_SIGNING_IDENTITY "-"
+          fi
+
+      - name: Build
+        run: npm run tauri -w deskspan -- build --config ../../ci.json ${{ matrix.args }}
+
+      - name: Collect
+        run: |
+          mkdir out
+          case "$RUNNER_OS" in
+            Windows)
+              cp target/release/bundle/nsis/*-setup.exe* out/
+              version=$(jq -r .version apps/desktop/src-tauri/tauri.conf.json)
+              # Needs no installing; settings still go to %APPDATA%.
+              7z a "out/DeskSpan_${version}_x64-portable.zip" ./target/release/deskspan.exe ./LICENSE ;;
+            macOS)
+              b=target/universal-apple-darwin/release/bundle
+              cp "$b"/dmg/*.dmg out/
+              for end in app.tar.gz app.tar.gz.sig; do
+                if [[ -f "$b/macos/DeskSpan.$end" ]]; then cp "$b/macos/DeskSpan.$end" "out/DeskSpan_universal.$end"; fi
+              done ;;
+            Linux)
+              cp target/release/bundle/deb/*.deb* target/release/bundle/appimage/*.AppImage* out/ ;;
+          esac
+          ls -l out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deskspan-${{ matrix.name }}
+          path: out/*
+          if-no-files-found: error
+          retention-days: 7
+
+  android:
+    runs-on: ubuntu-24.04
+    defaults: { run: { working-directory: apps/android } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          VERSION_CODE: ${{ github.run_number }}
+          VERSION_NAME: ${{ inputs.version }}
+        run: |
+          mkdir ../../out
+          b=app/build/outputs
+          if [[ $SIGN == true && -n $KEYSTORE_BASE64 ]]; then
+            export ANDROID_KEYSTORE="$RUNNER_TEMP/upload.jks"
+            printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$ANDROID_KEYSTORE"
+            ./gradlew assembleRelease bundleRelease
+            cp $b/apk/release/app-release.apk "../../out/DeskSpan_${VERSION}_android.apk"
+            cp $b/bundle/release/app-release.aab "../../out/DeskSpan_${VERSION}_android.aab"
+          else
+            # The debug key: installs for testing, can't be updated later.
+            ./gradlew assembleDebug bundleRelease
+            cp $b/apk/debug/app-debug.apk "../../out/DeskSpan_${VERSION}_android-test.apk"
+            cp $b/bundle/release/app-release.aab "../../out/DeskSpan_${VERSION}_android-unsigned.aab"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deskspan-android
+          path: out/*
+          if-no-files-found: error
+          retention-days: 7
+
+  ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Archive
+        env:
+          TEAM: ${{ secrets.APPLE_TEAM_ID }}
+          API_KEY: ${{ secrets.APPLE_API_KEY }}
+          API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          API_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          BUILD: ${{ github.run_number }}
+        run: |
+          mkdir out
+          archive() {
+            xcodebuild archive -project apps/ios/DeskSpan.xcodeproj -scheme DeskSpan -configuration Release \
+              -destination 'generic/platform=iOS' -archivePath DeskSpan.xcarchive \
+              MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD" "$@"
+          }
+          if [[ $SIGN == true && -n $TEAM && -n $API_P8 ]]; then
+            # Apple makes the profile and distribution certificate for this key
+            # (it needs the App Manager role or higher, with cloud signing).
+            printf '%s' "$API_P8" > "$RUNNER_TEMP/AuthKey.p8"
+            auth=(-allowProvisioningUpdates -authenticationKeyPath "$RUNNER_TEMP/AuthKey.p8" -authenticationKeyID "$API_KEY" -authenticationKeyIssuerID "$API_ISSUER")
+            archive DEVELOPMENT_TEAM="$TEAM" "${auth[@]}"
+            plutil -create xml1 options.plist
+            plutil -insert method -string app-store-connect options.plist
+            plutil -insert teamID -string "$TEAM" options.plist
+            xcodebuild -exportArchive -archivePath DeskSpan.xcarchive -exportOptionsPlist options.plist -exportPath export "${auth[@]}"
+            cp export/*.ipa "out/DeskSpan_${VERSION}_ios.ipa"
+            name=ios
+          else
+            archive CODE_SIGNING_ALLOWED=NO
+            # Can't be installed as it is: sign it with your own team first.
+            mkdir Payload
+            cp -R DeskSpan.xcarchive/Products/Applications/DeskSpan.app Payload/
+            zip -qry "out/DeskSpan_${VERSION}_ios-unsigned.ipa" Payload
+            name=ios-unsigned
+          fi
+          ditto -c -k --keepParent DeskSpan.xcarchive "out/DeskSpan_${VERSION}_${name}.xcarchive.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deskspan-ios
+          path: out/*
+          if-no-files-found: error
+          retention-days: 7

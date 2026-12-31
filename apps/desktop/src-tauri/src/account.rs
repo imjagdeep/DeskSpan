@@ -123,7 +123,11 @@ impl Account {
     pub fn new(app: &'static str) -> Result<Account, String> {
         // reqwest's rustls needs a crypto provider; the updater installs the
         // same one, so whoever comes first wins and the other is a no-op.
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        // Deprecated for lacking post-quantum key exchange; the replacement
+        // (aws-lc) needs NASM and a C toolchain on every build machine.
+        #[allow(deprecated)]
+        let provider = rustls::crypto::ring::default_provider();
+        let _ = provider.install_default();
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(20))
             .user_agent(format!("DeskLab {app}"))

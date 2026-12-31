@@ -1,19 +1,21 @@
-<p align="center"><img src="src-tauri/icons/128x128@2x.png" width="128" alt="DeskSpan icon"></p>
+<p align="center"><img src="apps/desktop/src-tauri/icons/128x128@2x.png" width="128" alt="DeskSpan icon"></p>
 
 # DeskSpan
 
-Use a phone, tablet, iPad or spare computer as a second screen for your Windows, macOS or Linux computer: **mirror** or **extend** your desktop over Wi-Fi or a cable, with touch and pen control and sound. The other device just opens a link in its browser: nothing to install there.
+Use a phone, tablet, iPad or spare computer as a second screen for your Windows, macOS or Linux computer: **mirror** or **extend** your desktop over Wi-Fi or a cable, with touch and pen control and sound. The other device uses the DeskSpan app (Android, iPhone, iPad) or just opens a link in its browser.
 
 Part of **DeskLab**, free tools by the same developer: [getdesklab.com](https://getdesklab.com/).
 
-> **Status: before the first release.** Mirror and extend work (extend tested on macOS; Windows uses the Virtual Display Driver), over Wi-Fi or an Android USB cable, with touch, pen and mouse control back on Windows and macOS. Sound and Linux control are still to come. There is no release yet.
+> **Status: before the first release.** Mirror and extend work over Wi-Fi and by cable, with sound, touch, pen, mouse and keyboard going back on Windows and macOS. The Android and iPhone apps are new and have not been tried on many devices yet. There is no release yet.
 
-## How it will work
+## How it works
 
 1. Open DeskSpan on the computer and press **Start sharing**.
-2. On the phone or tablet, scan the QR code (or open the link and type the 6-digit code).
+2. On the phone or tablet, open the DeskSpan app and choose the computer, or scan the QR code (or open the link and type the 6-digit code).
 3. Allow the device on the computer, optionally with control (touch, pen, mouse).
 4. The device now shows your screen. Allowed devices reconnect by themselves.
+
+The **Device Matrix** lists every device with its connection (`USB-TUNNEL`, `WIFI-5GHZ`, …), its latency and **Mirror**, **Extend** and **Disconnect**. The **Session Inspector** next to it shows resolution, codec, frame rate, bitrate, dropped frames, what the USB port and cable can do, and the log.
 
 ## Privacy and security
 
@@ -29,29 +31,27 @@ Part of **DeskLab**, free tools by the same developer: [getdesklab.com](https://
 | Mirror a screen | yes | yes | yes |
 | Extend (an extra monitor) | yes, with the [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver) (MIT, installed once with your OK) | yes | not yet |
 | Touch, pen, mouse and scroll back | yes | yes (allow DeskSpan under Privacy & Security › Accessibility) | not yet |
-| Android USB cable (adb) | yes | yes | yes |
-| Sound | not yet | not yet | not yet |
+| Android by USB cable | yes (USB debugging) | yes (USB debugging) | yes (USB debugging) |
+| iPhone and iPad by USB cable | with Apple Devices or iTunes | yes | with usbmuxd |
+| Sound | yes | yes | not yet |
 
-The device can be any phone, tablet, iPad or computer with a current browser, or the **DeskSpan Screen** Android app (`mobile/`). DeskLab Link on the phone's home page also sends files to the computer's Downloads.
+A current browser is enough on the other device. DeskLab Link on the phone's home page also sends files to the computer's Downloads.
 
 ## Still to do
 
-- Sound; Linux extend and control; adaptive quality and a latency read-out.
+- Hardware encoding, and with it steady 60 and 120 fps ([how and in which order](docs/CAPTURE.md)).
+- Linux: extend, control and sound.
 - Signed Windows installer (SmartScreen), then the first release.
 
 ## Develop
 
-Needs Node 22+ and Rust (stable).
+Layout, exact tools for every platform and commands: [docs/TOOLCHAINS.md](docs/TOOLCHAINS.md). Signing and releases: [docs/SIGNING.md](docs/SIGNING.md). Capture and extra displays: [docs/CAPTURE.md](docs/CAPTURE.md). Design: [packages/ui/SPEC.md](packages/ui/SPEC.md).
 
 ```sh
 npm install
-npm run tauri dev          # the app
-npm run build              # app + receiver page (dist/, dist/receiver/)
-npm test                   # unit tests
-node tools/dev-host.mjs    # stand-in host for the receiver page (testing only)
+npm run tauri -w deskspan -- dev      # the app
+npm test && cargo test --workspace    # tests
 ```
-
-Layout: `src/` the app's window (React), `receiver/` the page devices open (plain TypeScript), `src-tauri/` the Rust side (`server.rs` pairing + signalling, `devices.rs` allowed devices).
 
 ## Licence
 
