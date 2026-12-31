@@ -272,7 +272,7 @@ impl Video {
                 }
                 None if want_key => {}
                 // Nothing changed.
-                None if settle > 0 && encoder.cheap() => settle -= 1,
+                None if settle > 0 => settle -= 1,
                 None => continue,
             }
             let Some(shot) = last.as_ref() else {
@@ -391,11 +391,6 @@ impl Encode {
             return "VideoToolbox (video chip)";
         }
         SOFTWARE
-    }
-
-    /// Sending a still picture again costs next to nothing.
-    fn cheap(&self) -> bool {
-        self.name() != SOFTWARE
     }
 
     fn start_software(&self) -> Result<openh264::encoder::Encoder, String> {

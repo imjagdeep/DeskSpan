@@ -243,11 +243,16 @@ fn wait_for_screen(w: u32, h: u32) -> Result<u32, String> {
     let until = Instant::now() + Duration::from_secs(12);
     let mut same: (Option<u32>, u32) = (None, 0);
     let mut problem = None;
+    // Asked for once: Windows may shift it a little to fit.
+    let mut place = read_place();
     while Instant::now() < until {
         std::thread::sleep(Duration::from_millis(300));
         let found = match crate::screens::own_screen(true) {
-            Ok(Some(name)) => match crate::screens::set_size(&name, w, h) {
-                Ok(()) => monitor_id(&name),
+            Ok(Some(name)) => match crate::screens::set_size(&name, w, h, place) {
+                Ok(()) => {
+                    place = None;
+                    monitor_id(&name)
+                }
                 Err(e) => {
                     problem = Some(e);
                     None
@@ -270,8 +275,27 @@ fn wait_for_screen(w: u32, h: u32) -> Result<u32, String> {
     Err(problem.unwrap_or_else(|| "Windows didn't add the extra monitor".into()))
 }
 
+/// Where the monitor was last, so it comes back there.
+fn place_file() -> PathBuf {
+    PathBuf::from(CONFIG_DIR).join("deskspan-place.txt")
+}
+
+fn read_place() -> Option<(i32, i32)> {
+    parse_place(&std::fs::read_to_string(place_file()).ok()?)
+}
+
+fn parse_place(text: &str) -> Option<(i32, i32)> {
+    let (x, y) = text.trim().split_once(',')?;
+    Some((x.parse().ok()?, y.parse().ok()?))
+}
+
 /// Take the virtual monitor away again: windows on it move back.
 pub fn remove() {
+    if let Some((x, y)) = crate::screens::own_place() {
+        if let Err(e) = std::fs::write(place_file(), format!("{x},{y}")) {
+            tracing::warn!("the extra screen's place wasn't kept: {e}");
+        }
+    }
     if let Err(e) = crate::screens::own_screen(false) {
         tracing::warn!("{e}");
     }
@@ -351,6 +375,8 @@ mod tests {
                 .filter(|s| s.deskspan)
                 .collect::<Vec<_>>()
         };
+        let keep = std::fs::read(place_file());
+        let mut moved = None;
         for (w, h) in [
             (1180, 820),
             (1366, 1024),
@@ -373,10 +399,30 @@ mod tests {
             assert_eq!(mine[0].mirror_of, None);
             assert!(crate::video::has_size(id));
             shows_pictures(id, mine[0].x, mine[0].y);
+            // Moved to the left of the main screen, it comes back there.
+            let left = Some((-(w as i32), 0));
+            if moved == left {
+                assert_eq!(Some((mine[0].x, mine[0].y)), left);
+            }
+            let name = crate::screens::own_screen(true).unwrap().unwrap();
+            crate::screens::set_size(&name, w, h, left).unwrap();
+            assert_eq!(crate::screens::own_place(), left);
+            moved = left;
             remove();
             std::thread::sleep(Duration::from_secs(2));
             assert!(ours().is_empty());
         }
+        match keep {
+            Ok(old) => std::fs::write(place_file(), old).unwrap(),
+            Err(_) => std::fs::remove_file(place_file()).unwrap(),
+        }
+    }
+
+    #[test]
+    fn reads_its_place() {
+        assert_eq!(parse_place("-1180,40\n"), Some((-1180, 40)));
+        assert_eq!(parse_place("4920"), None);
+        assert_eq!(parse_place("a,b"), None);
     }
 
     #[test]

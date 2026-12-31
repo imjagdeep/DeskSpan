@@ -281,8 +281,16 @@ mod sys {
         Ok(None)
     }
 
-    /// Give a screen (by device name) a size, if it has another.
-    pub fn set_size(device: &str, w: u32, h: u32) -> Result<(), String> {
+    /// Where DeskSpan's own monitor is now, if it is on.
+    pub fn own_place() -> Option<(i32, i32)> {
+        let l = layout().ok()?;
+        let s = l.screens.iter().find(|s| s.deskspan)?;
+        Some((s.x, s.y))
+    }
+
+    /// Give a screen (by device name) a size and, if known, a place.
+    /// Windows closes gaps and overlaps itself.
+    pub fn set_size(device: &str, w: u32, h: u32, place: Option<(i32, i32)>) -> Result<(), String> {
         use windows::core::PCWSTR;
         use windows::Win32::Graphics::Gdi::*;
         let name: Vec<u16> = device.encode_utf16().chain([0]).collect();
@@ -294,13 +302,21 @@ mod sys {
         if unsafe { !EnumDisplaySettingsW(name, ENUM_CURRENT_SETTINGS, &mut mode).as_bool() } {
             return Err("the extra screen isn't ready".into());
         }
-        if (mode.dmPelsWidth, mode.dmPelsHeight) == (w, h) {
+        // SAFETY: for a screen (not a printer) this part holds its position.
+        let now = unsafe { mode.Anonymous1.Anonymous2.dmPosition };
+        let sized = (mode.dmPelsWidth, mode.dmPelsHeight) == (w, h);
+        if sized && place.is_none_or(|p| p == (now.x, now.y)) {
             return Ok(());
         }
         mode.dmPelsWidth = w;
         mode.dmPelsHeight = h;
         mode.dmDisplayFrequency = 60;
         mode.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY;
+        if let Some((x, y)) = place {
+            mode.Anonymous1.Anonymous2.dmPosition.x = x;
+            mode.Anonymous1.Anonymous2.dmPosition.y = y;
+            mode.dmFields |= DM_POSITION;
+        }
         let r =
             unsafe { ChangeDisplaySettingsExW(name, Some(&mode), None, CDS_TYPE::default(), None) };
         if r != DISP_CHANGE_SUCCESSFUL {
@@ -535,7 +551,7 @@ mod sys {
 }
 
 #[cfg(windows)]
-pub use sys::{own_screen, set_size};
+pub use sys::{own_place, own_screen, set_size};
 
 pub fn layout() -> Result<Layout, String> {
     sys::layout()
