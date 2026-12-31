@@ -1,5 +1,5 @@
 # --- Rust / Tauri ---
-src-tauri/target/
+target/
 **/*.rs.bk
 *.pdb
 
@@ -24,11 +24,6 @@ desktop.ini
 .idea/
 
 # --- Tauri generated ---
-src-tauri/gen/
+apps/desktop/src-tauri/gen/
 
 tools/.inbox/
-mobile/node_modules/
-mobile/dist/
-mobile/screen.html
-mobile/src-tauri/target/
-mobile/src-tauri/gen/schemas/

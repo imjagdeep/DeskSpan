@@ -1,0 +1,11 @@
+{
+  "name": "@deskspan/ui",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    "./theme.css": "./theme.css",
+    "./tokens.json": "./tokens.json"
+  }
+}

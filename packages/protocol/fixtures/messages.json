@@ -1,0 +1,33 @@
+{
+  "toComputer": {
+    "hello-token": { "t": "hello", "name": "Pixel 9", "screen": { "w": 412, "h": 915, "dpr": 2.625 }, "auth": { "kind": "token", "token": "00112233445566778899aabbccddeeff" }, "viewer": false },
+    "hello-code": { "t": "hello", "name": "Kitchen iPad", "screen": { "w": 1180, "h": 820, "dpr": 2 }, "auth": { "kind": "code", "code": "042137" }, "viewer": false },
+    "hello-device": { "t": "hello", "name": "Kitchen iPad", "screen": { "w": 1180, "h": 820, "dpr": 2 }, "auth": { "kind": "device", "id": "a1b2c3d4", "key": "0f1e2d3c" }, "viewer": false },
+    "hello-ask": { "t": "hello", "name": "Laptop", "screen": null, "auth": { "kind": "ask" }, "viewer": true },
+    "answer": { "t": "answer", "sdp": "v=0\r\n" },
+    "ice": { "t": "ice", "c": { "candidate": "candidate:1 1 udp 1 192.168.1.20 50000 typ host", "sdpMid": "0", "sdpMLineIndex": 0 } },
+    "screen": { "t": "screen", "w": 820, "h": 1180, "dpr": 2 },
+    "screen-start": { "t": "screen-start" },
+    "screen-stop": { "t": "screen-stop" },
+    "sent": { "t": "sent", "count": 2 },
+    "stats": { "t": "stats", "fps": 59.9, "rtt_ms": 2.4, "delay_ms": 11.8, "kbps": 9200, "dropped": 3, "lost": 0, "width": 2360, "height": 1640, "codec": "H264", "decoder": "VideoToolbox" },
+    "stats-partial": { "t": "stats", "fps": 30 }
+  },
+  "toScreen": {
+    "need-code": { "t": "need-code" },
+    "wrong-code": { "t": "wrong-code", "left": 3 },
+    "wait": { "t": "wait" },
+    "denied": { "t": "denied" },
+    "welcome-new": { "t": "welcome", "id": "a1b2c3d4", "key": "0f1e2d3c", "host": "Studio Mac", "control": true },
+    "welcome-back": { "t": "welcome", "id": "a1b2c3d4", "host": "Studio Mac", "control": false },
+    "offer": { "t": "offer", "sdp": "v=0\r\n" },
+    "control": { "t": "control", "on": true },
+    "notice": { "t": "notice", "text": "Showing a copy of the main screen" },
+    "bye": { "t": "bye", "reason": "Sharing was turned off on the computer." }
+  },
+  "bytes": {
+    "tunnel-hello-47800": "4453504e0100bab8",
+    "tunnel-open-47800": "4453504e0101bab8",
+    "frame-010203": "0003010203"
+  }
+}

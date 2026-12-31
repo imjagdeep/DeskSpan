@@ -1,0 +1,39 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 77;
+	objects = {
+		D50000000000000000000001 = {isa = PBXProject; attributes = {BuildIndependentTargetsInParallel = 1; LastUpgradeCheck = 2600; TargetAttributes = {D50000000000000000000006 = {TestTargetID = D50000000000000000000005; }; }; }; buildConfigurationList = D50000000000000000000040; developmentRegion = en; hasScannedForEncodings = 0; knownRegions = (en, Base, ); mainGroup = D50000000000000000000002; packageReferences = (D50000000000000000000020, ); preferredProjectObjectVersion = 77; productRefGroup = D50000000000000000000003; projectDirPath = ""; projectRoot = ""; targets = (D50000000000000000000005, D50000000000000000000006, ); };
+		D50000000000000000000002 = {isa = PBXGroup; children = (D50000000000000000000004, D50000000000000000000007, D50000000000000000000008, D50000000000000000000003, ); sourceTree = "<group>"; };
+		D50000000000000000000003 = {isa = PBXGroup; children = (D50000000000000000000009, D50000000000000000000010, ); name = Products; sourceTree = "<group>"; };
+		D50000000000000000000004 = {isa = PBXFileSystemSynchronizedRootGroup; path = DeskSpan; sourceTree = "<group>"; };
+		D50000000000000000000007 = {isa = PBXFileSystemSynchronizedRootGroup; path = DeskSpanTests; sourceTree = "<group>"; };
+		D50000000000000000000008 = {isa = PBXFileReference; lastKnownFileType = text.json; name = messages.json; path = ../../packages/protocol/fixtures/messages.json; sourceTree = SOURCE_ROOT; };
+		D50000000000000000000009 = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = DeskSpan.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		D50000000000000000000010 = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = DeskSpanTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		D50000000000000000000005 = {isa = PBXNativeTarget; buildConfigurationList = D50000000000000000000041; buildPhases = (D50000000000000000000011, D50000000000000000000012, D50000000000000000000013, ); buildRules = (); dependencies = (); fileSystemSynchronizedGroups = (D50000000000000000000004, ); name = DeskSpan; packageProductDependencies = (D50000000000000000000021, ); productName = DeskSpan; productReference = D50000000000000000000009; productType = "com.apple.product-type.application"; };
+		D50000000000000000000006 = {isa = PBXNativeTarget; buildConfigurationList = D50000000000000000000042; buildPhases = (D50000000000000000000014, D50000000000000000000015, ); buildRules = (); dependencies = (D50000000000000000000017, ); fileSystemSynchronizedGroups = (D50000000000000000000007, ); name = DeskSpanTests; productName = DeskSpanTests; productReference = D50000000000000000000010; productType = "com.apple.product-type.bundle.unit-test"; };
+		D50000000000000000000011 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		D50000000000000000000012 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (D50000000000000000000022, ); runOnlyForDeploymentPostprocessing = 0; };
+		D50000000000000000000013 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		D50000000000000000000014 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		D50000000000000000000015 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (D50000000000000000000016, ); runOnlyForDeploymentPostprocessing = 0; };
+		D50000000000000000000016 = {isa = PBXBuildFile; fileRef = D50000000000000000000008; };
+		D50000000000000000000017 = {isa = PBXTargetDependency; target = D50000000000000000000005; targetProxy = D50000000000000000000018; };
+		D50000000000000000000018 = {isa = PBXContainerItemProxy; containerPortal = D50000000000000000000001; proxyType = 1; remoteGlobalIDString = D50000000000000000000005; remoteInfo = DeskSpan; };
+		D50000000000000000000020 = {isa = XCRemoteSwiftPackageReference; repositoryURL = "https://github.com/stasel/WebRTC.git"; requirement = {kind = exactVersion; version = 159.0.0; }; };
+		D50000000000000000000021 = {isa = XCSwiftPackageProductDependency; package = D50000000000000000000020; productName = WebRTC; };
+		D50000000000000000000022 = {isa = PBXBuildFile; productRef = D50000000000000000000021; };
+		D50000000000000000000040 = {isa = XCConfigurationList; buildConfigurations = (D50000000000000000000030, D50000000000000000000031, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		D50000000000000000000041 = {isa = XCConfigurationList; buildConfigurations = (D50000000000000000000032, D50000000000000000000033, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		D50000000000000000000042 = {isa = XCConfigurationList; buildConfigurations = (D50000000000000000000034, D50000000000000000000035, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		D50000000000000000000030 = {isa = XCBuildConfiguration; buildSettings = {ALWAYS_SEARCH_USER_PATHS = NO; ENABLE_USER_SCRIPT_SANDBOXING = YES; IPHONEOS_DEPLOYMENT_TARGET = 17.0; SDKROOT = iphoneos; SWIFT_VERSION = 5.0; ONLY_ACTIVE_ARCH = YES; ENABLE_TESTABILITY = YES; SWIFT_OPTIMIZATION_LEVEL = "-Onone";}; name = Debug; };
+		D50000000000000000000031 = {isa = XCBuildConfiguration; buildSettings = {ALWAYS_SEARCH_USER_PATHS = NO; ENABLE_USER_SCRIPT_SANDBOXING = YES; IPHONEOS_DEPLOYMENT_TARGET = 17.0; SDKROOT = iphoneos; SWIFT_VERSION = 5.0; SWIFT_COMPILATION_MODE = wholemodule; VALIDATE_PRODUCT = YES;}; name = Release; };
+		D50000000000000000000032 = {isa = XCBuildConfiguration; buildSettings = {ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = 1; GENERATE_INFOPLIST_FILE = YES; INFOPLIST_FILE = Info.plist; LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks"; MARKETING_VERSION = 0.1.0; PRODUCT_BUNDLE_IDENTIFIER = app.deskspan.screen; PRODUCT_NAME = DeskSpan; TARGETED_DEVICE_FAMILY = "1,2";}; name = Debug; };
+		D50000000000000000000033 = {isa = XCBuildConfiguration; buildSettings = {ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = 1; GENERATE_INFOPLIST_FILE = YES; INFOPLIST_FILE = Info.plist; LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks"; MARKETING_VERSION = 0.1.0; PRODUCT_BUNDLE_IDENTIFIER = app.deskspan.screen; PRODUCT_NAME = DeskSpan; TARGETED_DEVICE_FAMILY = "1,2";}; name = Release; };
+		D50000000000000000000034 = {isa = XCBuildConfiguration; buildSettings = {CODE_SIGN_STYLE = Automatic; GENERATE_INFOPLIST_FILE = YES; PRODUCT_BUNDLE_IDENTIFIER = app.deskspan.screen.tests; PRODUCT_NAME = DeskSpanTests; TARGETED_DEVICE_FAMILY = "1,2"; TEST_HOST = "$(BUILT_PRODUCTS_DIR)/DeskSpan.app/DeskSpan"; BUNDLE_LOADER = "$(TEST_HOST)";}; name = Debug; };
+		D50000000000000000000035 = {isa = XCBuildConfiguration; buildSettings = {CODE_SIGN_STYLE = Automatic; GENERATE_INFOPLIST_FILE = YES; PRODUCT_BUNDLE_IDENTIFIER = app.deskspan.screen.tests; PRODUCT_NAME = DeskSpanTests; TARGETED_DEVICE_FAMILY = "1,2"; TEST_HOST = "$(BUILT_PRODUCTS_DIR)/DeskSpan.app/DeskSpan"; BUNDLE_LOADER = "$(TEST_HOST)";}; name = Release; };
+	};
+	rootObject = D50000000000000000000001;
+}
