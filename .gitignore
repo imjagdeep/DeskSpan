@@ -1,5 +1,5 @@
 # --- Rust / Tauri ---
-src-tauri/target/
+target/
 **/*.rs.bk
 *.pdb
 
@@ -30,5 +30,5 @@ tools/.inbox/
 mobile/node_modules/
 mobile/dist/
 mobile/screen.html
-mobile/src-tauri/target/
+mobile/target/
 mobile/src-tauri/gen/schemas/

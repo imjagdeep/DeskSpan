@@ -1,0 +1,12 @@
+[workspace]
+resolver = "2"
+members = ["apps/desktop/src-tauri", "packages/protocol", "packages/transport"]
+# The browser-in-an-app Android/iOS wrapper keeps its own build.
+exclude = ["apps/screen-web/src-tauri"]
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true
