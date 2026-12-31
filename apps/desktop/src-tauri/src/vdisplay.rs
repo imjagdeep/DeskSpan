@@ -28,6 +28,9 @@ thread_local! {
     static DISPLAYS: RefCell<HashMap<u32, Retained<AnyObject>>> = RefCell::new(HashMap::new());
 }
 
+/// Vendor ("DS") and product ("SP") numbers of the displays made here.
+pub const MAKER: (u32, u32) = (0x4453, 0x5350);
+
 /// True when this Mac has the virtual display classes.
 pub fn available() -> bool {
     AnyClass::get(c"CGVirtualDisplay").is_some()
@@ -139,8 +142,8 @@ unsafe fn create_here(name: &str, serial: u32, plan: DisplayPlan) -> Result<u32,
     );
     let _: () = msg_send![&*desc, setSizeInMillimeters: mm];
     // macOS remembers each display's arrangement by vendor/product/serial.
-    let _: () = msg_send![&*desc, setVendorID: 0x4453u32]; // "DS"
-    let _: () = msg_send![&*desc, setProductID: 0x5350u32]; // "SP"
+    let _: () = msg_send![&*desc, setVendorID: MAKER.0];
+    let _: () = msg_send![&*desc, setProductID: MAKER.1];
     let _: () = msg_send![&*desc, setSerialNum: serial];
 
     let alloc: Allocated<AnyObject> = msg_send![disp_cls, alloc];

@@ -478,7 +478,7 @@ function NeedsYes({ what }: { what: "screen" | "control" }) {
       <div className="grow">
         <strong>{screen ? "Let DeskSpan show your screen" : "Let the device control this Mac"}</strong>
         <div className="muted small">
-          {screen ? "macOS asks for this once. Turn on DeskSpan under Screen Recording, then restart it." : "macOS asks for this once. Turn on DeskSpan under Accessibility."}
+          {screen ? "macOS asks for this once. Turn on DeskSpan under Screen Recording, then restart it. Already on? Remove it there with − and add it again." : "macOS asks for this once. Turn on DeskSpan under Accessibility."}
         </div>
       </div>
       <button

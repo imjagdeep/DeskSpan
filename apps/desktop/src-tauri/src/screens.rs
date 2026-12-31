@@ -298,7 +298,9 @@ mod sys {
                 .find(|(i, _)| *i == id)
                 .map(|(_, n)| n.clone())
                 .unwrap_or_default();
-            let deskspan = super::label_for_name(&name).is_some();
+            // By number too: a screen just made has no name yet.
+            let deskspan = super::label_for_name(&name).is_some()
+                || (CGDisplayVendorNumber(id), CGDisplayModelNumber(id)) == crate::vdisplay::MAKER;
             let mirror = CGDisplayMirrorsDisplay(id);
             screens.push(Screen {
                 id: id.to_string(),
