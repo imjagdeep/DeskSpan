@@ -1,0 +1,68 @@
+package app.deskspan.screen
+
+import android.view.KeyEvent
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** The same examples the computer, the browser page and the iPhone app are tested on. */
+class MessagesTest {
+    private val examples = JSONObject(checkNotNull(javaClass.getResource("/messages.json")).readText())
+
+    @Test fun understandsEveryMessageFromTheComputer() {
+        val all = examples.getJSONObject("toScreen")
+        for (name in all.keys()) assertNotNull(name, Inbound.parse(all.getJSONObject(name).toString()))
+        assertEquals(Inbound.Welcome("a", null, "pc", true), Inbound.parse("""{"t":"welcome","id":"a","host":"pc","control":true}"""))
+        assertNull(Inbound.parse("""{"t":"format-disk"}"""))
+        assertNull(Inbound.parse("not json"))
+    }
+
+    @Test fun sendsWhatTheComputerIsTestedOn() {
+        val pad = ScreenInfo(1180, 820, 2.0)
+        val sent = mapOf(
+            "hello-code" to Outbound.hello("Kitchen iPad", pad, Auth.Code("042137")),
+            "hello-device" to Outbound.hello("Kitchen iPad", pad, Auth.Device("a1b2c3d4", "0f1e2d3c")),
+            "answer" to Outbound.answer("v=0\r\n"),
+            "ice" to Outbound.ice("candidate:1 1 udp 1 192.168.1.20 50000 typ host", "0", 0),
+            "screen" to Outbound.screen(ScreenInfo(820, 1180, 2.0)),
+            "screen-start" to Outbound.screenStart(),
+            "screen-stop" to Outbound.screenStop(),
+            "stats" to Outbound.stats(Telemetry(59.9, 2.4, 11.8, 9200.0, 3, 0, 2360, 1640, "H264", "VideoToolbox")),
+            "stats-partial" to Outbound.stats(Telemetry(fps = 30.0)),
+        )
+        val all = examples.getJSONObject("toComputer")
+        for ((name, m) in sent) assertEquals(name, plain(all.getJSONObject(name)), plain(JSONObject(m.toString())))
+    }
+
+    /** Comparable: maps, and every number as a double. */
+    private fun plain(v: Any?): Any? = when (v) {
+        is JSONObject -> v.keys().asSequence().associateWith { plain(v.get(it)) }
+        is Number -> v.toDouble()
+        else -> v
+    }
+
+    @Test fun addresses() {
+        assertEquals(Address.Link(Address("192.168.1.5", 47801), "00ff"), Address.parse(" http://192.168.1.5:47801/#t=00ff "))
+        assertEquals(Address.Link(Address("192.168.1.5", 47801), null), Address.parse("deskspan://192.168.1.5:47801/"))
+        assertEquals(Address("mac.local", 47800), Address.parse("mac.local")?.address)
+        for (bad in listOf("", "two words", "https://example.com", "1.2.3.4:99999")) assertNull(bad, Address.parse(bad))
+    }
+
+    @Test fun spotsOnALetterboxedPicture() {
+        val middle = Spot.of(500f, 500f, 1000, 1000, 1920, 1080)
+        assertEquals(0.5, middle.x, 1e-9)
+        assertTrue(middle.inside)
+        assertFalse(Spot.of(500f, 10f, 1000, 1000, 1920, 1080).inside)
+        assertFalse(Spot.of(0f, 0f, 1000, 1000, 0, 0).inside)
+    }
+
+    @Test fun keyNames() {
+        val codes = listOf(KeyEvent.KEYCODE_A, KeyEvent.KEYCODE_Z, KeyEvent.KEYCODE_0, KeyEvent.KEYCODE_F12, KeyEvent.KEYCODE_FORWARD_DEL)
+        assertEquals(listOf("KeyA", "KeyZ", "Digit0", "F12", "Delete"), codes.map(KeyCodes::name))
+        assertNull(KeyCodes.name(KeyEvent.KEYCODE_VOLUME_UP))
+    }
+}

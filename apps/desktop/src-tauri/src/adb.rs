@@ -19,6 +19,9 @@ use std::process::{Command, Stdio};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+/// The Android app (apps/android).
+const APP: &str = "app.deskspan.screen";
+
 /// One phone adb can see.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct UsbPhone {
@@ -147,11 +150,11 @@ impl Usb {
             }
             let first = self.lock().opened.insert(phone.serial.clone());
             if first {
-                // Open the page on the phone; a pairing link for a new one.
-                let url = format!(
-                    "http://localhost:{port}/{}",
-                    pair_url_path.as_deref().unwrap_or("")
-                );
+                // Open the app on the phone, or the page in its browser; a
+                // pairing link for a new one.
+                let app = run(&adb, &["-s", &phone.serial, "shell", "pm", "path", APP])
+                    .is_ok_and(|out| out.contains("package:"));
+                let url = open_url(app, port, pair_url_path.as_deref().unwrap_or(""));
                 let quoted = format!("'{url}'");
                 let args = [
                     "-s",
@@ -203,6 +206,16 @@ impl Usb {
             let _ = run(&adb, &["-s", &phone.serial, "reverse", "--remove", &spec]);
         }
     }
+}
+
+fn open_url(app: bool, port: u16, path: &str) -> String {
+    // 127.0.0.1 in the app: it knows the cable by that address.
+    let start = if app {
+        "deskspan://127.0.0.1"
+    } else {
+        "http://localhost"
+    };
+    format!("{start}:{port}/{path}")
 }
 
 /// `adb devices -l` → phones.
@@ -380,6 +393,15 @@ fn unpack(zip: &[u8], data_dir: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opens_the_app_when_it_is_there() {
+        assert_eq!(
+            open_url(true, 47800, "#t=ab"),
+            "deskspan://127.0.0.1:47800/#t=ab"
+        );
+        assert_eq!(open_url(false, 47800, ""), "http://localhost:47800/");
+    }
 
     #[test]
     fn reads_adb_device_lists() {

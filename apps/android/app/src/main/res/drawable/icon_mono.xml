@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A screen with a smaller one in front of it, for tinted icons. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#FFFFFF" android:fillType="evenOdd"
+        android:pathData="M42,34h34a4,4 0 0 1 4,4v24a4,4 0 0 1 -4,4H56v-6h18V40H44v4h-6v-6a4,4 0 0 1 4,-4z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M32,48h16a4,4 0 0 1 4,4v20a4,4 0 0 1 -4,4H32a4,4 0 0 1 -4,-4V52a4,4 0 0 1 4,-4z" />
+</vector>
