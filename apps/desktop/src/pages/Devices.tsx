@@ -1,8 +1,10 @@
-// Devices the user has allowed: control on/off, rename, remove.
+// Devices the user has allowed, one group each: how it is used, its picture,
+// control, rename, remove.
 
 import { useCallback, useEffect, useState } from "react";
 import { Empty, PageHeader } from "../components/Common";
 import { DevicesIcon } from "../components/Icons";
+import { Choice, Row, SwitchRow } from "../components/Rows";
 import { api, type Device } from "../lib/api";
 import { since, useHub } from "../lib/hub";
 import { PRESETS, describe, presetOf } from "../lib/picture";
@@ -85,70 +87,46 @@ export function Devices() {
 
   return (
     <div className="page">
-      <PageHeader title="Devices" subtitle="Phones, tablets and computers you've allowed" />
+      <PageHeader title="My devices" />
       {list === null ? null : list.length === 0 ? (
-        <Empty Icon={DevicesIcon} title="No devices yet" text="Devices you allow on the Share screen page show up here." />
+        <Empty Icon={DevicesIcon} title="No devices yet" text="Devices you allow show up here." />
       ) : (
-        <div className="card">
-          {list.map((d) => (
-            <div key={d.id} className="list-row">
-              <div>
-                {editing?.id === d.id ? (
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      void rename();
-                    }}
-                  >
-                    <input
-                      autoFocus
-                      aria-label="Name for this device"
-                      maxLength={60}
-                      value={editing.name}
-                      onChange={(e) => setEditing({ id: d.id, name: e.target.value })}
-                      onKeyDown={(e) => e.key === "Escape" && setEditing(null)}
-                    />
-                    <span className="muted small"> Enter to save, Esc to cancel</span>
-                  </form>
-                ) : (
-                  <div>
-                    {d.name}
-                    {online.has(d.id) && <span className="badge">Connected</span>}
-                  </div>
-                )}
-                <div className="device-meta">
-                  Added {since(d.added)} · last seen {since(d.last_seen)}
-                </div>
-              </div>
-              <div className="actions">
-                <div className="segmented small" role="group" aria-label={`${d.name}: extend or mirror`}>
-                  <button
-                    className={d.extend ? "active" : ""}
-                    title="Its own extra display: drag windows onto it"
-                    onClick={() => void setExtend(d, true)}
-                  >
-                    Extend
-                  </button>
-                  <button
-                    className={d.extend ? "" : "active"}
-                    title="Shows the same picture as the main screen"
-                    onClick={() => void setExtend(d, false)}
-                  >
-                    Mirror
-                  </button>
-                </div>
-                {canMain && d.extend && (
-                  <label className="toggle" title="Its screen becomes the main display: the menu bar and new windows go there. For a Mac with no monitor, like a Mac mini.">
-                    <input type="checkbox" checked={d.main} onChange={(e) => void setMain(d, e.target.checked)} />
-                    <span>Main display</span>
-                  </label>
-                )}
-                <select
-                  aria-label={`${d.name}: picture`}
-                  title={d.picture ? describe(d.picture) : "Follows the picture setting in Settings"}
-                  value={presetOf(d.picture)}
-                  onChange={(e) => void setPicture(d, e.target.value)}
-                >
+        list.map((d) => (
+          // Several: only the connected ones start open.
+          <details key={d.id} className="group device" open={list.length === 1 || online.has(d.id)}>
+            <summary>
+              <span className="device-icon">
+                <DevicesIcon size={20} />
+              </span>
+              <span className="grow">
+                <span className="device-name">{d.name}</span>
+                <span className={online.has(d.id) ? "row-hint online" : "row-hint"}>
+                  {online.has(d.id) ? "Connected" : `Last seen ${since(d.last_seen)}`}
+                </span>
+              </span>
+            </summary>
+            <div className="rows">
+              <Row label="Use as" hint={d.extend ? "Its own extra display: drag windows onto it" : "Shows the same picture as the main screen"}>
+                <Choice
+                  label={`${d.name}: use as`}
+                  value={d.extend ? "extend" : "mirror"}
+                  options={[
+                    { id: "extend", label: "Extend" },
+                    { id: "mirror", label: "Mirror" },
+                  ]}
+                  onChange={(v) => void setExtend(d, v === "extend")}
+                />
+              </Row>
+              {canMain && d.extend && (
+                <SwitchRow
+                  label="Main display"
+                  hint="The menu bar and new windows go there. For a Mac with no monitor."
+                  on={d.main}
+                  onChange={(on) => void setMain(d, on)}
+                />
+              )}
+              <Row label="Picture" hint={d.picture ? describe(d.picture) : undefined}>
+                <select aria-label={`${d.name}: picture`} value={presetOf(d.picture)} onChange={(e) => void setPicture(d, e.target.value)}>
                   {presetOf(d.picture) === "custom" && d.picture && <option value="custom">{describe(d.picture)}</option>}
                   {PRESETS.map((p) => (
                     <option key={p.id} value={p.id}>
@@ -156,20 +134,43 @@ export function Devices() {
                     </option>
                   ))}
                 </select>
-                <label className="toggle" title="Touch, pen and mouse on the device act on this computer">
-                  <input type="checkbox" checked={d.control} onChange={(e) => void setControl(d, e.target.checked)} />
-                  <span>Can control</span>
-                </label>
-                <button className="link" onClick={() => setEditing({ id: d.id, name: d.name })}>
-                  Rename
-                </button>
-                <button className="link danger" onClick={() => void remove(d)}>
-                  Remove
-                </button>
-              </div>
+              </Row>
+              <SwitchRow label="Touch & pen control" hint="It may move the pointer and type on this computer" on={d.control} onChange={(on) => void setControl(d, on)} />
+              {editing?.id === d.id ? (
+                <form
+                  className="set-row"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void rename();
+                  }}
+                >
+                  <input
+                    autoFocus
+                    className="grow"
+                    aria-label="Name for this device"
+                    maxLength={60}
+                    value={editing.name}
+                    onChange={(e) => setEditing({ id: d.id, name: e.target.value })}
+                    onKeyDown={(e) => e.key === "Escape" && setEditing(null)}
+                  />
+                  <button type="button" onClick={() => setEditing(null)}>
+                    Cancel
+                  </button>
+                  <button type="submit" className="primary">
+                    Save
+                  </button>
+                </form>
+              ) : (
+                <div className="set-row row-buttons">
+                  <button className="remove" onClick={() => void remove(d)}>
+                    Remove
+                  </button>
+                  <button onClick={() => setEditing({ id: d.id, name: d.name })}>Rename…</button>
+                </div>
+              )}
             </div>
-          ))}
-        </div>
+          </details>
+        ))
       )}
     </div>
   );

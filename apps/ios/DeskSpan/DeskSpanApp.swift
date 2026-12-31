@@ -11,11 +11,11 @@ struct DeskSpanApp: App {
     var body: some Scene {
         WindowGroup {
             GeometryReader { g in
-                Group {
-                    if session.phase == .live, let video = session.video {
-                        ScreenPage(video: video)
-                    } else if session.active {
-                        StatusPage()
+                ZStack {
+                    if session.active {
+                        // Under the card from the first moment, so the first picture isn't missed.
+                        if session.video != nil || session.phase == .lost { ScreenPage(video: session.video) }
+                        if session.phase != .live { StatusPage() }
                     } else {
                         HomePage()
                     }
@@ -47,6 +47,11 @@ struct DeskSpanApp: App {
             .onChange(of: scene, initial: true) {
                 switch scene {
                 case .active:
+                    session.locate = { [weak finder] service in
+                        guard let finder, let c = finder.computers.first(where: { $0.name == service }) else { return nil }
+                        return await finder.resolve(c)
+                    }
+                    session.wake()
                     tunnel.start()
                     finder.start()
                     beacon.start()

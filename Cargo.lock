@@ -1351,7 +1351,7 @@ dependencies = [
 
 [[package]]
 name = "deskspan"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "axum",
  "block2",
@@ -1373,6 +1373,7 @@ dependencies = [
  "objc2-core-video",
  "objc2-foundation",
  "objc2-screen-capture-kit",
+ "objc2-video-toolbox",
  "openh264",
  "openh264-sys2",
  "opus",
@@ -1405,7 +1406,7 @@ dependencies = [
 
 [[package]]
 name = "deskspan-protocol"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1413,7 +1414,7 @@ dependencies = [
 
 [[package]]
 name = "deskspan-transport"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "deskspan-protocol",
  "if-addrs",
@@ -3992,6 +3993,23 @@ checksum = "9df9128cbbfef73cda168416ccf7f837b62737d748333bfe9ab71c245d76613e"
 dependencies = [
  "objc2",
  "objc2-foundation",
+]
+
+[[package]]
+name = "objc2-video-toolbox"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "05bf9a3c14831a7d9641b0d81d87dd913ee238a012b2fde27db5a84b56f5df3e"
+dependencies = [
+ "bitflags",
+ "block2",
+ "objc2",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-core-media",
+ "objc2-core-video",
+ "objc2-foundation",
+ "objc2-metal",
 ]
 
 [[package]]

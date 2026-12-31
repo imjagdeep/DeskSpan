@@ -81,8 +81,10 @@ enum Outbound {
 enum Inbound: Equatable {
     case needCode
     case wrongCode(left: Int)
-    case wait
-    case denied
+    /// Allow is showing there (`host`: what that computer calls itself).
+    case wait(host: String?)
+    /// `late`: nobody answered.
+    case denied(late: Bool)
     case welcome(id: String, key: String?, host: String, control: Bool)
     case offer(sdp: String)
     case control(Bool)
@@ -93,8 +95,8 @@ enum Inbound: Equatable {
         guard let o = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] else { return nil }
         switch o["t"] as? String {
         case "need-code": self = .needCode
-        case "wait": self = .wait
-        case "denied": self = .denied
+        case "wait": self = .wait(host: o["host"] as? String)
+        case "denied": self = .denied(late: o["late"] as? Bool ?? false)
         case "wrong-code":
             guard let left = o["left"] as? Int else { return nil }
             self = .wrongCode(left: left)

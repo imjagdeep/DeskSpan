@@ -1,5 +1,6 @@
 package app.deskspan.screen
 
+import app.deskspan.screen.ui.notice
 import android.view.KeyEvent
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -80,5 +81,30 @@ class MessagesTest {
         val codes = listOf(KeyEvent.KEYCODE_A, KeyEvent.KEYCODE_Z, KeyEvent.KEYCODE_0, KeyEvent.KEYCODE_F12, KeyEvent.KEYCODE_FORWARD_DEL)
         assertEquals(listOf("KeyA", "KeyZ", "Digit0", "F12", "Delete"), codes.map(KeyCodes::name))
         assertNull(KeyCodes.name(KeyEvent.KEYCODE_VOLUME_UP))
+    }
+
+    @Test fun knowsWhoAsksAndWhyNot() {
+        assertEquals(Inbound.Wait("Studio Mac"), Inbound.parse("""{"t":"wait","host":"Studio Mac"}"""))
+        // A computer with an older DeskSpan doesn't say who it is.
+        assertEquals(Inbound.Wait(null), Inbound.parse("""{"t":"wait"}"""))
+        assertEquals(Inbound.Denied(false), Inbound.parse("""{"t":"denied"}"""))
+        assertEquals(Inbound.Denied(true), Inbound.parse("""{"t":"denied","late":true}"""))
+    }
+
+    @Test fun everyCardHasAWayOut() {
+        val ends = listOf(End.Denied, End.Late, End.Unreachable, End.BadAddress, End.NoPicture(null), End.Bye("Stopped there."))
+        val all = listOf(Phase.Connecting, Phase.Code(null), Phase.Waiting, Phase.Starting(null), Phase.Lost) + ends.map { Phase.Ended(it) }
+        for (p in all) {
+            val n = requireNotNull(notice(p, "Studio Mac")) { "$p" }
+            assertTrue("$p", n.title.isNotEmpty() && n.close.isNotEmpty())
+        }
+        assertEquals("Waiting for Studio Mac…", notice(Phase.Waiting, "Studio Mac")?.title)
+        assertEquals("Try Again", notice(Phase.Ended(End.Denied), "Studio Mac")?.go)
+    }
+
+    @Test fun callsItSlowOnlyWhenItCanBeNoticed() {
+        assertFalse(lagging(Telemetry(rttMs = 5.0, delayMs = 49.0)))
+        assertTrue(lagging(Telemetry(rttMs = 120.0, delayMs = 60.0)))
+        assertFalse(lagging(Telemetry()))
     }
 }

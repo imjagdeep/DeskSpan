@@ -100,7 +100,12 @@ impl Devices {
     }
 
     /// A newly allowed device: its id and the key it must keep.
-    pub fn add(&mut self, name: &str, control: bool) -> Result<(String, String), String> {
+    pub fn add(
+        &mut self,
+        name: &str,
+        control: bool,
+        extend: bool,
+    ) -> Result<(String, String), String> {
         let id = secret::random_hex(8)?;
         let key = secret::random_hex(32)?;
         let t = now();
@@ -111,7 +116,7 @@ impl Devices {
             added: t,
             last_seen: t,
             control,
-            extend: true,
+            extend,
             main: false,
             picture: None,
         });
@@ -168,6 +173,14 @@ impl Devices {
         self.save()
     }
 
+    /// The choice on Home: every device except the ones in `keep`.
+    pub fn set_extend_all(&mut self, extend: bool, keep: &[String]) -> Result<(), String> {
+        for d in self.list.iter_mut().filter(|d| !keep.contains(&d.id)) {
+            d.extend = extend;
+        }
+        self.save()
+    }
+
     pub fn set_main(&mut self, id: &str, main: bool) -> Result<(), String> {
         let d = self
             .list
@@ -218,7 +231,7 @@ mod tests {
     fn add_check_remove() {
         let dir = tempfile::tempdir().unwrap();
         let mut d = Devices::load(dir.path());
-        let (id, key) = d.add("iPad", false).unwrap();
+        let (id, key) = d.add("iPad", false, true).unwrap();
         assert!(d.check(&id, &key).is_some());
         assert!(d.check(&id, "wrong").is_none());
         // Survives a restart, and the key itself isn't in the file.
@@ -238,6 +251,11 @@ mod tests {
         };
         again.set_picture(&id, Some(smooth)).unwrap();
         assert_eq!(Devices::load(dir.path()).list()[0].picture, Some(smooth));
+        let (other, _) = again.add("Pixel", false, true).unwrap();
+        again.set_extend_all(false, &[other]).unwrap();
+        let modes: Vec<bool> = again.list().iter().map(|d| d.extend).collect();
+        assert_eq!(modes, [false, true]);
+        again.list.truncate(1);
         again.remove(&id).unwrap();
         assert!(again.list().is_empty());
     }

@@ -23,7 +23,7 @@ import {
   zoomStep,
 } from "./shell/shell";
 
-const PAGE_ICONS: Partial<Record<Page, MenuIcon>> = { share: "screen", devices: "devices", account: "user", settings: "settings" };
+const PAGE_ICONS: Partial<Record<Page, MenuIcon>> = { home: "screen", devices: "devices", account: "user", settings: "settings" };
 const LAB_NAMES: Record<string, string> = { deskzero: "DeskZero", deskmedic: "DeskMedic", deskfolio: "DeskFolio", deskshot: "DeskShot" };
 
 export function useAppMenus(page: Page, go: (p: Page) => void): MenuDef[] {
@@ -31,9 +31,10 @@ export function useAppMenus(page: Page, go: (p: Page) => void): MenuDef[] {
   const compact = useCompactSidebar();
   const hub = useHub();
   const running = hub?.running ?? false;
-  // The connected screen chosen in the Device Matrix.
+  // The connected screen chosen under Connection details.
   const selected = useSelected();
-  const session = hub?.sessions.find((s) => s.device_id === selected)?.session ?? null;
+  // Nothing chosen there: the one connected longest.
+  const session = (hub?.sessions.find((s) => s.device_id === selected) ?? hub?.sessions[0])?.session ?? null;
   const [lab, setLab] = useState<LabTool[]>([]);
   useEffect(() => {
     api.desklabTools().then(setLab).catch(toastError);
@@ -90,15 +91,15 @@ export function useAppMenus(page: Page, go: (p: Page) => void): MenuDef[] {
     const share: MenuDef = {
       label: "Share",
       items: [
-        { id: "share-start", icon: "play", label: "Start sharing", accel: "Mod+Shift+S", enabled: () => !running, run: hubDo(api.startSharing) },
-        { id: "share-stop", icon: "stop", label: "Stop sharing", accel: "Mod+Shift+X", enabled: () => running, run: hubDo(api.stopSharing) },
+        { id: "share-start", icon: "play", label: "Turn on sharing", accel: "Mod+Shift+S", enabled: () => !running, run: hubDo(api.startSharing) },
+        { id: "share-stop", icon: "stop", label: "Turn off sharing", accel: "Mod+Shift+X", enabled: () => running, run: hubDo(api.stopSharing) },
         { id: "share-code", icon: "update", label: "New code", enabled: () => running, run: hubDo(api.newPairing) },
         "-",
-        { id: "screen-mirror", icon: "copy", label: "Mirror on selected device", accel: "Mod+Shift+M", enabled: () => session !== null, run: hubDo(async () => void (session !== null && (await api.showOn(session, false)))) },
-        { id: "screen-extend", icon: "screen", label: "Extend to selected device", accel: "Mod+Shift+E", enabled: () => session !== null, run: hubDo(async () => void (session !== null && (await api.showOn(session, true)))) },
-        { id: "screen-end", icon: "stop", label: "Disconnect selected device", accel: "Mod+Shift+D", enabled: () => session !== null, run: hubDo(async () => void (session !== null && (await api.disconnect(session)))) },
+        { id: "screen-mirror", icon: "copy", label: "Mirror Screen", accel: "Mod+Shift+M", enabled: () => session !== null, run: hubDo(async () => void (session !== null && (await api.showOn(session, false)))) },
+        { id: "screen-extend", icon: "screen", label: "Extend Desktop", accel: "Mod+Shift+E", enabled: () => session !== null, run: hubDo(async () => void (session !== null && (await api.showOn(session, true)))) },
+        { id: "screen-end", icon: "stop", label: "Disconnect", accel: "Mod+Shift+D", enabled: () => session !== null, run: hubDo(async () => void (session !== null && (await api.disconnect(session)))) },
         "-",
-        { id: "share-devices", icon: "devices", label: "Paired devices…", run: () => go("devices") },
+        { id: "share-devices", icon: "devices", label: "My devices…", run: () => go("devices") },
       ],
     };
 
@@ -108,6 +109,7 @@ export function useAppMenus(page: Page, go: (p: Page) => void): MenuDef[] {
         { id: "palette", icon: "command", label: "Search commands…", accel: "Mod+K", run: () => openShellDialog("palette") },
         { id: "shortcuts", icon: "keyboard", label: "Keyboard shortcuts", accel: "F1", run: () => openShellDialog("shortcuts") },
         "-",
+        { id: "details", label: "Connection details", run: () => go("details") },
         { id: "updates", icon: "update", label: "Check for updates…", run: () => (go("settings"), void checkAndDownload(true)) },
         { id: "whats-new", icon: "news", label: "What's new", run: () => api.openLink("releases") },
         { id: "report", icon: "bug", label: "Report a problem…", run: () => api.openLink("issues") },

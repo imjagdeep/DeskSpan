@@ -1,6 +1,7 @@
-//! The picture: capture the main screen, shrink very large screens, convert
-//! to YUV and encode H.264 (Cisco's OpenH264), then hand each frame to every
-//! connected receiver (broadcast channel).
+//! The picture: capture the main screen, shrink very large screens and encode
+//! H.264 (the Mac's video chip, vtenc.rs; elsewhere Cisco's OpenH264 after
+//! converting to YUV), then hand each frame to every connected receiver
+//! (broadcast channel).
 //!
 //! One capture thread serves all receivers. It starts with the first one and
 //! stops a few seconds after the last one leaves.
@@ -18,6 +19,9 @@ use tokio::sync::broadcast;
 // Frame rate, size and bitrate come from the picture settings (quality.rs).
 /// The thread stops this long after the last receiver leaves.
 const LINGER: Duration = Duration::from_secs(3);
+/// When the screen stops moving, its last picture is sent this many times
+/// more: each time sharper, or for the first time if it had to be skipped.
+const SETTLE: u32 = 3;
 
 /// One encoded picture (Annex B NAL units).
 pub struct Frame {
@@ -46,6 +50,7 @@ struct Inner {
     /// What the screens watching this report, and so how many bits to use.
     adapt: Adapt,
     target_kbps: u32,
+    encoder: &'static str,
     status: VideoStatus,
 }
 
@@ -87,6 +92,7 @@ impl Video {
                 library: None,
                 adapt: Adapt::default(),
                 target_kbps: 0,
+                encoder: SOFTWARE,
                 status: VideoStatus {
                     state: "idle",
                     ..VideoStatus::default()
@@ -105,10 +111,11 @@ impl Video {
 
     /// What a receiver of this stream is being sent.
     pub fn view(&self) -> PictureView {
+        let g = self.lock();
         PictureView {
             extend: self.target.is_some(),
-            encoder: "OpenH264 (software)",
-            target_kbps: self.lock().target_kbps,
+            encoder: g.encoder,
+            target_kbps: g.target_kbps,
         }
     }
 
@@ -186,13 +193,6 @@ impl Video {
 
     /// The capture + encode loop (own thread).
     fn run(&self, library: &std::path::Path) -> Result<(), String> {
-        use openh264::encoder::{
-            BitRate, Encoder, EncoderConfig, FrameRate, IntraFramePeriod, Profile, RateControlMode,
-            UsageType,
-        };
-        use openh264::formats::YUVSlices;
-
-        let api = crate::h264lib::load(library)?;
         let quality = self.quality.unwrap_or_else(|| {
             let dir = self.lock().data_dir.clone();
             crate::settings::Settings::load(&dir).picture
@@ -203,27 +203,14 @@ impl Video {
         let (sw, sh) = stream_size(&monitor, &quality).unwrap_or((1920, 1080));
         let bitrate = quality.bitrate(sw, sh);
         self.lock().target_kbps = bitrate / 1000;
-        // Several cores: a Retina-sized frame is a lot for one (fewer when
-        // saving battery).
-        let cores = if quality.saver { 2 } else { 4 };
-        let threads = std::thread::available_parallelism()
-            .map(|n| n.get().min(cores))
-            .unwrap_or(2) as u16;
-        let config = EncoderConfig::new()
-            .usage_type(UsageType::ScreenContentRealTime)
-            .profile(Profile::Baseline)
-            .rate_control_mode(RateControlMode::Bitrate)
-            .bitrate(BitRate::from_bps(bitrate))
-            .max_frame_rate(FrameRate::from_hz(fps as f32))
-            .intra_frame_period(IntraFramePeriod::from_num_frames(fps * 10))
-            .num_threads(threads);
-        let mut encoder = Encoder::with_api_config(api, config)
-            .map_err(|e| format!("the H.264 encoder didn't start: {e}"))?;
+        let mut encoder = Encode::new(library, quality, bitrate, (sw, sh))?;
+        self.lock().encoder = encoder.name();
         tracing::info!(
-            "video {:?}: {sw}x{sh} up to {fps} fps, {} kbit/s, battery saver {}",
+            "video {:?}: {sw}x{sh} up to {fps} fps, {} kbit/s, battery saver {}, {}",
             self.target,
             bitrate / 1000,
-            quality.saver
+            quality.saver,
+            encoder.name()
         );
         let mut source = Source::open(&monitor, &quality);
         self.set_state("streaming", None);
@@ -231,9 +218,12 @@ impl Video {
         let start = Instant::now();
         let frame_time = Duration::from_secs(1) / fps;
         let mut alone_since: Option<Instant> = None;
-        // The newest picture (I420, w, h): repeated when a full picture is
-        // needed while the screen is still.
-        let mut last: Option<(Vec<u8>, u32, u32)> = None;
+        // The newest picture: repeated when a full picture is needed while the
+        // screen is still.
+        let mut last: Option<Shot> = None;
+        let mut settle = 0;
+        // Time only goes forward for the encoder and the receivers.
+        let mut micros = 0u64;
         // What the encoder was last told, and the size it was told for (it
         // starts over with the full bitrate when the size changes).
         let mut told = (bitrate, None);
@@ -255,11 +245,11 @@ impl Video {
             // Once a second: the counter, the log line, the display's size.
             if count_from.elapsed() >= Duration::from_secs(1) {
                 let fps = counted;
-                if let Some((_, w, h)) = last.as_ref() {
+                if let Some(shot) = last.as_ref() {
                     let mut g = self.lock();
                     g.status.fps = fps;
-                    g.status.width = *w;
-                    g.status.height = *h;
+                    g.status.width = shot.w;
+                    g.status.height = shot.h;
                 }
                 if logged.elapsed() >= Duration::from_secs(5) {
                     tracing::info!("video {:?}: {fps} fps", self.target);
@@ -273,36 +263,35 @@ impl Video {
 
             let fresh = source.next(&monitor, &quality)?;
             let want_key = self.keyframe.swap(false, Ordering::Relaxed);
+            let mut at = Instant::now();
             match fresh {
-                Some(frame) => last = Some(frame),
-                // Nothing changed: only a requested full picture is sent.
-                None if !want_key => continue,
-                None => {}
+                Some(shot) => {
+                    at = shot.at;
+                    settle = SETTLE;
+                    last = Some(shot);
+                }
+                None if want_key => {}
+                // Nothing changed.
+                None if settle > 0 => settle -= 1,
+                None => continue,
             }
-            let Some((yuv, w, h)) = last.as_ref() else {
+            let Some(shot) = last.as_ref() else {
                 continue;
             };
-            let (wu, hu) = (*w as usize, *h as usize);
-            if wu == 0 || hu == 0 {
+            let (w, h) = (shot.w, shot.h);
+            if w == 0 || h == 0 {
                 return Err("the screen reported no size".into());
             }
-            let (y, uv) = yuv.split_at(wu * hu);
-            let (u, v) = uv.split_at(wu * hu / 4);
-            let slices = YUVSlices::new((y, u, v), (wu, hu), (wu, wu / 2, wu / 2));
-            if want_key {
-                encoder.force_intra_frame();
-            }
-            let bits = encoder
-                .encode(&slices)
-                .map_err(|e| format!("encoding failed: {e}"))?;
-            let data = bits.to_vec();
-            if told.1 != Some((*w, *h)) {
-                told = (bitrate, Some((*w, *h)));
+            micros = (micros + 1).max(at.saturating_duration_since(start).as_micros() as u64);
+            let data = encoder.encode(shot, want_key, micros)?;
+            self.lock().encoder = encoder.name();
+            if told.1 != Some((w, h)) {
+                told = (bitrate, Some((w, h)));
             }
             let target = self.lock().adapt.target(bitrate, began);
             // Small steps aren't worth bothering the encoder with.
             if target.abs_diff(told.0) > bitrate / 50 || (target == bitrate && told.0 != bitrate) {
-                match set_bitrate(&mut encoder, target) {
+                match encoder.set_bitrate(target) {
                     Ok(()) => {
                         if target < told.0 {
                             tracing::info!(
@@ -317,11 +306,15 @@ impl Video {
                 }
                 told.0 = target;
             }
+            if data.is_empty() && want_key {
+                // Skipped to save bits, but somebody can't see without it.
+                self.request_keyframe();
+            }
             if !data.is_empty() {
                 let frame = Frame {
                     data: data.into(),
-                    at: began,
-                    rtp: (began - start).as_micros() as u64 * 9 / 100,
+                    at,
+                    rtp: micros * 9 / 100,
                 };
                 // No receivers left between the check and now: fine.
                 let _ = self.tx.send(Arc::new(frame));
@@ -333,6 +326,180 @@ impl Video {
                     std::thread::sleep(rest);
                 }
             }
+        }
+    }
+}
+
+const SOFTWARE: &str = "OpenH264 (software)";
+
+/// One picture of the screen and when it was taken.
+struct Shot {
+    pixels: Pixels,
+    w: u32,
+    h: u32,
+    at: Instant,
+}
+
+enum Pixels {
+    I420(Vec<u8>),
+    #[cfg(target_os = "macos")]
+    Native(crate::scstream::Picture),
+}
+
+/// The encoder in use: the Mac's video chip where there is one, else OpenH264
+/// (started when it is first needed).
+struct Encode {
+    library: PathBuf,
+    quality: Quality,
+    bitrate: u32,
+    soft: Option<openh264::encoder::Encoder>,
+    #[cfg(target_os = "macos")]
+    hard: Option<crate::vtenc::Hardware>,
+}
+
+impl Encode {
+    fn new(
+        library: &std::path::Path,
+        quality: Quality,
+        bitrate: u32,
+        _size: (u32, u32),
+    ) -> Result<Encode, String> {
+        let mut me = Encode {
+            library: library.to_path_buf(),
+            quality,
+            bitrate,
+            soft: None,
+            #[cfg(target_os = "macos")]
+            hard: None,
+        };
+        #[cfg(target_os = "macos")]
+        if crate::sck::available() {
+            match crate::vtenc::Hardware::new(_size, quality.fps(), bitrate) {
+                Ok(h) => me.hard = Some(h),
+                Err(e) => tracing::warn!("{e}; encoding in software"),
+            }
+        }
+        if me.name() == SOFTWARE {
+            me.soft = Some(me.start_software()?);
+        }
+        Ok(me)
+    }
+
+    fn name(&self) -> &'static str {
+        #[cfg(target_os = "macos")]
+        if self.hard.is_some() {
+            return "VideoToolbox (video chip)";
+        }
+        SOFTWARE
+    }
+
+    fn start_software(&self) -> Result<openh264::encoder::Encoder, String> {
+        use openh264::encoder::{
+            BitRate, Encoder, EncoderConfig, FrameRate, IntraFramePeriod, Profile, RateControlMode,
+            UsageType,
+        };
+        let api = crate::h264lib::load(&self.library)?;
+        let fps = self.quality.fps();
+        // Several cores: a Retina-sized frame is a lot for one (fewer when
+        // saving battery).
+        let cores = if self.quality.saver { 2 } else { 4 };
+        let threads = std::thread::available_parallelism()
+            .map(|n| n.get().min(cores))
+            .unwrap_or(2) as u16;
+        let config = EncoderConfig::new()
+            .usage_type(UsageType::ScreenContentRealTime)
+            .profile(Profile::Baseline)
+            .rate_control_mode(RateControlMode::Bitrate)
+            .bitrate(BitRate::from_bps(self.bitrate))
+            .max_frame_rate(FrameRate::from_hz(fps as f32))
+            .intra_frame_period(IntraFramePeriod::from_num_frames(fps * 10))
+            .num_threads(threads);
+        Encoder::with_api_config(api, config)
+            .map_err(|e| format!("the H.264 encoder didn't start: {e}"))
+    }
+
+    /// Annex B; empty if the encoder skipped this picture.
+    fn encode(&mut self, shot: &Shot, key: bool, _micros: u64) -> Result<Vec<u8>, String> {
+        #[cfg(target_os = "macos")]
+        if let Pixels::Native(p) = &shot.pixels {
+            if let Some(data) = self.encode_native(p, key, _micros) {
+                return Ok(data);
+            }
+        }
+        match &shot.pixels {
+            Pixels::I420(yuv) => self.encode_i420(yuv, shot.w, shot.h, key),
+            #[cfg(target_os = "macos")]
+            Pixels::Native(p) => {
+                let yuv = crate::scstream::to_i420(p).ok_or("the picture couldn't be read")?;
+                self.encode_i420(&yuv.data, yuv.w, yuv.h, key)
+            }
+        }
+    }
+
+    /// None: the video chip can't (any more), use OpenH264.
+    #[cfg(target_os = "macos")]
+    fn encode_native(
+        &mut self,
+        p: &crate::scstream::Picture,
+        key: bool,
+        micros: u64,
+    ) -> Option<Vec<u8>> {
+        let size = (p.w, p.h);
+        let hard = self.hard.as_ref()?;
+        let error = if hard.size == size {
+            match hard.encode(&p.buffer, key, micros as i64) {
+                Ok(data) => return Some(data),
+                Err(e) => Some(e),
+            }
+        } else {
+            None
+        };
+        if let Some(e) = &error {
+            // Sleep and other apps can take the chip away: start it again.
+            tracing::warn!("{e}; starting it again");
+        }
+        self.hard = None;
+        let again = crate::vtenc::Hardware::new(size, self.quality.fps(), self.bitrate)
+            .and_then(|h| Ok((h.encode(&p.buffer, true, micros as i64)?, h)));
+        match again {
+            Ok((data, h)) => {
+                self.hard = Some(h);
+                Some(data)
+            }
+            Err(e) => {
+                tracing::warn!("{e}; encoding in software");
+                None
+            }
+        }
+    }
+
+    fn encode_i420(&mut self, yuv: &[u8], w: u32, h: u32, key: bool) -> Result<Vec<u8>, String> {
+        use openh264::formats::YUVSlices;
+        if self.soft.is_none() {
+            self.soft = Some(self.start_software()?);
+        }
+        let encoder = self.soft.as_mut().ok_or("no encoder")?;
+        let (wu, hu) = (w as usize, h as usize);
+        let (y, uv) = yuv.split_at(wu * hu);
+        let (u, v) = uv.split_at(wu * hu / 4);
+        let slices = YUVSlices::new((y, u, v), (wu, hu), (wu, wu / 2, wu / 2));
+        if key {
+            encoder.force_intra_frame();
+        }
+        let bits = encoder
+            .encode(&slices)
+            .map_err(|e| format!("encoding failed: {e}"))?;
+        Ok(bits.to_vec())
+    }
+
+    fn set_bitrate(&mut self, bps: u32) -> Result<(), String> {
+        #[cfg(target_os = "macos")]
+        if let Some(h) = &self.hard {
+            return h.set_bitrate(bps);
+        }
+        match &mut self.soft {
+            Some(s) => set_bitrate(s, bps),
+            None => Ok(()),
         }
     }
 }
@@ -362,8 +529,9 @@ fn set_bitrate(encoder: &mut openh264::encoder::Encoder, bps: u32) -> Result<(),
 }
 
 /// Where pictures come from. macOS 14+: a continuous ScreenCaptureKit
-/// stream (frames pushed when the screen changes). Otherwise, and if the
-/// stream can't start: one screenshot per frame.
+/// stream (frames pushed when the screen changes); Windows the same through
+/// Windows.Graphics.Capture. Otherwise, and if the stream can't start: one
+/// screenshot per frame.
 enum Source {
     Grab,
     #[cfg(target_os = "macos")]
@@ -371,6 +539,8 @@ enum Source {
         capture: crate::scstream::Capture,
         size: (u32, u32),
     },
+    #[cfg(windows)]
+    Stream(crate::wgcap::Capture),
 }
 
 impl Source {
@@ -389,24 +559,54 @@ impl Source {
                 Err(e) => tracing::warn!("{e}; using screenshots instead"),
             }
         }
+        #[cfg(windows)]
+        match _monitor
+            .id()
+            .map_err(|e| format!("screen id: {e}"))
+            .and_then(|id| crate::wgcap::Capture::start(id, _quality.fps()))
+        {
+            Ok(c) => return Source::Stream(c),
+            Err(e) => tracing::warn!("{e}; using screenshots instead"),
+        }
         Source::Grab
     }
 
     /// The next picture as I420, or None if the screen hasn't changed.
-    fn next(
-        &mut self,
-        monitor: &xcap::Monitor,
-        quality: &Quality,
-    ) -> Result<Option<(Vec<u8>, u32, u32)>, String> {
+    fn next(&mut self, monitor: &xcap::Monitor, quality: &Quality) -> Result<Option<Shot>, String> {
         match self {
             Source::Grab => {
+                let at = Instant::now();
                 let (rgba, sw, sh) = grab(monitor, quality)?;
-                Ok(Some(rgba_to_i420(&rgba, sw, sh, quality.shrink(sw))))
+                let (yuv, w, h) = rgba_to_i420(&rgba, sw, sh, quality.shrink(sw));
+                Ok(Some(Shot {
+                    pixels: Pixels::I420(yuv),
+                    w,
+                    h,
+                    at,
+                }))
             }
             #[cfg(target_os = "macos")]
-            Source::Stream { capture, .. } => Ok(capture
-                .next(Duration::from_millis(100))
-                .map(|y| (y.data, y.w, y.h))),
+            Source::Stream { capture, .. } => {
+                Ok(capture.next(Duration::from_millis(100)).map(|p| Shot {
+                    w: p.w,
+                    h: p.h,
+                    at: p.at,
+                    pixels: Pixels::Native(p),
+                }))
+            }
+            #[cfg(windows)]
+            Source::Stream(capture) => {
+                let Some((rgba, sw, sh, at)) = capture.next(Duration::from_millis(100))? else {
+                    return Ok(None);
+                };
+                let (yuv, w, h) = rgba_to_i420(&rgba, sw, sh, quality.shrink(sw));
+                Ok(Some(Shot {
+                    pixels: Pixels::I420(yuv),
+                    w,
+                    h,
+                    at,
+                }))
+            }
         }
     }
 

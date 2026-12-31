@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { pictureRect, toScreen } from "./geometry";
 import { guessDeviceName, parseInbound } from "@deskspan/protocol";
-import { label, summarize, telemetry } from "./stats";
+import { lagging, summarize, telemetry } from "./stats";
 
 describe("geometry", () => {
   const box = { left: 0, top: 0, width: 1000, height: 1000 };
@@ -61,7 +61,6 @@ describe("stats", () => {
     const { summary } = summarize([pair, v2], first.video);
     // 5 ms network + 1.2 s / 30 frames = 40 ms buffer + 0.12 s / 30 = 4 ms decoding
     expect(summary).toEqual({ fps: 30, delay: 49 });
-    expect(label(summary)).toBe("30 fps · 49 ms");
   });
 
   it("reports to the computer, with bits per second since the last report", () => {
@@ -74,8 +73,15 @@ describe("stats", () => {
     expect(telemetry([pair], null)).toBeNull();
   });
 
+  it("calls it slow only when it can be noticed", () => {
+    const t = telemetry([pair, v1], null);
+    if (!t) throw new Error("no figures");
+    expect(lagging({ ...t, rtt_ms: 5, delay_ms: 49 })).toBe(false);
+    expect(lagging({ ...t, rtt_ms: 120, delay_ms: 60 })).toBe(true);
+    expect(lagging({ ...t, rtt_ms: null, delay_ms: null })).toBe(false);
+  });
+
   it("says nothing before there is video", () => {
     expect(summarize([pair], null).summary).toEqual({ fps: null, delay: null });
-    expect(label({ fps: null, delay: null })).toBe("");
   });
 });

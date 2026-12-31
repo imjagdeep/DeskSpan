@@ -114,55 +114,6 @@ struct HomePage: View {
     }
 }
 
-/// Everything between choosing a computer and the picture.
-struct StatusPage: View {
-    @EnvironmentObject private var session: Session
-    @State private var code = ""
-    @FocusState private var typing: Bool
-
-    var body: some View {
-        VStack(spacing: 16) {
-            switch session.phase {
-            case let .connecting(text), let .connected(text):
-                ProgressView()
-                Text(text)
-            case .waiting:
-                Text("Click Allow on the computer").font(.title2.weight(.bold))
-                Text("DeskSpan there is asking whether “\(UIDevice.current.name)” may connect.").foregroundStyle(Theme.text2)
-            case let .code(message):
-                Text("Type the code from the computer").font(.title2.weight(.bold))
-                Text(message ?? "It's under the QR code, on the Share screen page.").foregroundStyle(Theme.text2)
-                TextField("000000", text: $code)
-                    .keyboardType(.numberPad).textContentType(.oneTimeCode).focused($typing)
-                    .font(.system(size: 34, weight: .bold, design: .monospaced)).multilineTextAlignment(.center)
-                    .frame(width: 220, height: 64)
-                    .background(Theme.well, in: .rect(cornerRadius: Theme.radius))
-                    .onChange(of: code) {
-                        let digits = String(code.filter(\.isASCII).filter(\.isNumber).prefix(6))
-                        if digits != code { code = digits }
-                        if digits.count == 6 {
-                            code = ""
-                            session.submit(code: digits)
-                        }
-                    }
-                    .onAppear { typing = true }
-            case let .ended(why):
-                Text(why)
-                if let a = session.address { Button("Try again") { session.connect(to: a) }.buttonStyle(Pill(filled: true)) }
-            case .idle, .live:
-                EmptyView()
-            }
-            Button("Back") { session.leave() }.buttonStyle(Pill(filled: false))
-        }
-        .multilineTextAlignment(.center)
-        .foregroundStyle(Theme.text)
-        .padding(28)
-        .frame(maxWidth: 440)
-        .background(Theme.group, in: .rect(cornerRadius: Theme.radiusCard))
-        .padding(20)
-    }
-}
-
 // MARK: pieces (packages/ui/SPEC.md)
 
 struct Card<Content: View>: View {

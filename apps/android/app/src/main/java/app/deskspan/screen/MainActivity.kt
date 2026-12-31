@@ -48,19 +48,22 @@ class MainActivity : ComponentActivity() {
         session = Session(applicationContext, lifecycleScope, name)
         finder = Finder(applicationContext, lifecycleScope)
         beacon = Beacon(applicationContext, lifecycleScope, name)
+        session.locate = { service -> finder.computers.firstOrNull { it.serviceName == service }?.let { finder.resolve(it) } }
         measure()
         if (savedInstanceState == null) follow(intent)
         setContent {
             CompositionLocalProvider(LocalDesk provides if (isSystemInDarkTheme()) DarkColors else LightColors) {
                 val track = session.video
-                val live = session.phase == Phase.Live && track != null
-                LaunchedEffect(live) { fullScreen(live) }
+                // Under the card from the first moment, so the first picture isn't missed.
+                val screen = session.phase != Phase.Idle && (track != null || session.phase == Phase.Lost)
+                LaunchedEffect(screen) { fullScreen(screen) }
                 BackHandler(session.phase != Phase.Idle) { session.leave() }
                 Box(Modifier.fillMaxSize().background(LocalDesk.current.bg)) {
-                    when {
-                        session.phase == Phase.Live && track != null -> ScreenPage(session, track)
-                        session.phase != Phase.Idle -> StatusPage(session)
-                        else -> HomePage(session, finder, name)
+                    if (session.phase == Phase.Idle) {
+                        HomePage(session, finder, name)
+                    } else {
+                        if (screen) ScreenPage(session, track)
+                        if (session.phase != Phase.Live) StatusPage(session)
                     }
                     beacon.invite?.let { i ->
                         val known = session.paired.any { it.address == i.address }
@@ -78,6 +81,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        session.wake()
         // Android 17 asks before an app may reach the home network.
         if (Build.VERSION.SDK_INT >= 37 && checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED) {
             askForNetwork.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)

@@ -3,17 +3,36 @@
 
 import { listen } from "@tauri-apps/api/event";
 import { useSyncExternalStore } from "react";
-import { api, type HubStatus } from "./api";
+import { api, type Device, type HubStatus, type Invited } from "./api";
 import { createStore, toastError } from "./store";
 
 const hubStore = createStore<HubStatus | null>(null);
 export const useHub = () => useSyncExternalStore(hubStore.subscribe, hubStore.get);
+const devicesStore = createStore<Device[]>([]);
+/** The devices allowed before, connected or not. */
+export const useDevices = () => useSyncExternalStore(devicesStore.subscribe, devicesStore.get);
 
+const invitedStore = createStore<Invited | null>(null);
+export const useInvited = () => useSyncExternalStore(invitedStore.subscribe, invitedStore.get);
+
+let asked = 0;
+let shown = 0;
+let failed = false;
 export async function refreshHub() {
+  const n = ++asked;
   try {
-    hubStore.set(await api.hubStatus());
+    const [hub, devices, invited] = await Promise.all([api.hubStatus(), api.devices(), api.invited()]);
+    // A slow answer must not undo a newer one.
+    if (n < shown) return;
+    shown = n;
+    failed = false;
+    hubStore.set(hub);
+    devicesStore.set(devices);
+    invitedStore.set(invited);
   } catch (e) {
-    toastError(e);
+    // Once, not every time it asks.
+    if (!failed) toastError(e);
+    failed = true;
   }
 }
 
@@ -21,14 +40,21 @@ export async function refreshHub() {
 export function watchHub(): () => void {
   void refreshHub();
   const un = listen("hub-changed", () => void refreshHub());
-  // The link and code expire; asking again makes new ones.
+  // Back from sleep or another app: what's on screen may be old.
+  const look = () => void refreshHub();
+  window.addEventListener("focus", look);
+  // The link and code expire; asking again makes new ones. A missed message
+  // is made up for too: every second while a device is connected, else five.
+  let seconds = 0;
   const tick = window.setInterval(() => {
     const s = hubStore.get();
-    if (s?.running && s.expires_in <= 1) void refreshHub();
+    seconds++;
+    if (!s || s.sessions.length > 0 || seconds % 5 === 0 || (s.running && s.expires_in <= 1)) void refreshHub();
     else if (s?.running) hubStore.set({ ...s, expires_in: Math.max(0, s.expires_in - 1) });
   }, 1000);
   return () => {
     window.clearInterval(tick);
+    window.removeEventListener("focus", look);
     void un.then((f) => f());
   };
 }

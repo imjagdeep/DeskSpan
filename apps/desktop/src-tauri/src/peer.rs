@@ -16,6 +16,7 @@ use str0m::change::SdpAnswer;
 use str0m::format::Codec;
 use str0m::media::{Direction, Frequency, MediaKind, MediaTime, Mid, Pt};
 use str0m::net::{Protocol, Receive, TcpType};
+use str0m::rtp::Extension;
 use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, UdpSocket};
@@ -89,6 +90,7 @@ pub async fn run(
         .enable_h264(true)
         .enable_opus(true, false)
         .set_ice_lite(true)
+        .set_extension(5, Extension::PlayoutDelay)
         .build(Instant::now());
     for s in &sockets {
         match s.local_addr().map(|a| Candidate::host(a, "udp")) {
@@ -217,6 +219,8 @@ pub async fn run(
     let mut pt: Option<Pt> = None;
     let mut sounds: Option<broadcast::Receiver<Arc<crate::audio::Packet>>> = None;
     let mut audio_pt: Option<Pt> = None;
+    // What the Sound switch said last; it works while connected too.
+    let mut sound_was = false;
     let ended = 'outer: loop {
         // Drain everything the engine wants to do (the str0m contract).
         let timeout = loop {
@@ -257,7 +261,8 @@ pub async fn run(
                         hub.set_picture_view(session, video.view());
                         // Sound if the computer can capture it and it's on.
                         audio_pt = pick_opus(&mut rtc, audio_mid);
-                        if audio_pt.is_some() && hub.sound_on() {
+                        sound_was = hub.sound_on();
+                        if audio_pt.is_some() && sound_was {
                             sounds = crate::audio::shared().subscribe();
                         }
                     }
@@ -318,6 +323,11 @@ pub async fn run(
                 Some(Inbound::Stats(s)) => {
                     video.report(session, &s);
                     hub.set_picture_view(session, video.view());
+                    let sound = hub.sound_on();
+                    if audio_pt.is_some() && sound != sound_was {
+                        sound_was = sound;
+                        sounds = if sound { crate::audio::shared().subscribe() } else { None };
+                    }
                 }
                 Some(_) => {}
             },
@@ -325,6 +335,12 @@ pub async fn run(
                 Ok(frame) => {
                     if let (Some(pt), Some(w)) = (pt, rtc.writer(mid)) {
                         let t = MediaTime::new(frame.rtp, Frequency::NINETY_KHZ);
+                        // Shown as it comes; over Wi-Fi the device may even
+                        // out a few hundredths of a second.
+                        let w = w.playout_delay(
+                            MediaTime::from_hundredths(0),
+                            MediaTime::from_hundredths(if usb { 0 } else { 5 }),
+                        );
                         if let Err(e) = w.write(pt, frame.at, t, frame.data.clone()) {
                             tracing::debug!("write frame: {e}");
                         }

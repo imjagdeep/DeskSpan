@@ -85,7 +85,7 @@ export function Connect() {
 
   return (
     <div className="page">
-      <PageHeader title="Connect" subtitle="See and control another computer's screen in a DeskSpan window" />
+      <PageHeader title="View a computer" subtitle="See and control another computer's screen in a DeskSpan window" />
 
       <div className="card">
         <div className="card-head">
@@ -97,7 +97,7 @@ export function Connect() {
           <div className="connect-empty">
             <ConnectIcon size={28} />
             <p className="muted small">
-              No other computer is sharing right now. On the other computer, open DeskSpan and press <b>Start sharing</b>: it shows up
+              No other computer is sharing right now. On the other computer, open DeskSpan and turn on sharing: it shows up
               here within a few seconds.
             </p>
           </div>
@@ -139,7 +139,7 @@ export function Connect() {
 
       <div className="card">
         <h2>Connect by address</h2>
-        <p className="muted small">If a computer doesn't show up, type the address its DeskSpan shows under Share screen.</p>
+        <p className="muted small">If a computer doesn't show up, type the address its DeskSpan shows on Home, under Another Computer.</p>
         <form
           className="row connect-form"
           onSubmit={(e) => {
@@ -165,8 +165,8 @@ export function Connect() {
       <div className="card">
         <h2>Good to know</h2>
         <ul className="muted small" style={{ margin: 0, paddingLeft: 18 }}>
-          <li>The first time, type the code the other computer shows, and allow this computer there.</li>
-          <li>To use your mouse and keyboard on it, turn on Can control for this computer in the other computer's Devices page.</li>
+          <li>The first time, click Allow &amp; Connect on the other computer.</li>
+          <li>To use your mouse and keyboard on it, turn on Touch &amp; pen for this computer on the other computer's Home.</li>
           <li>A Mac's ⌘ works as Ctrl on Windows, and the other way round. Alt+Tab and ⌘+Tab stay on the computer you're using.</li>
         </ul>
       </div>

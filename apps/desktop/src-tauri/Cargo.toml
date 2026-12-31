@@ -1,6 +1,6 @@
 [package]
 name = "deskspan"
-version = "0.1.1"
+version = "0.2.0"
 description = "Use a phone, tablet or another computer as a second screen"
 license = "MIT"
 edition = "2021"
@@ -63,10 +63,25 @@ gethostname = "1"
 mdns-sd = "0.21.5"
 
 # Windows: control back from devices (input.rs, SendInput) and the
-# computer's sound through WASAPI loopback (audio.rs, cpal).
+# computer's sound through WASAPI loopback (audio.rs, cpal). Its pictures
+# through Windows.Graphics.Capture (wgcap.rs).
 [target.'cfg(windows)'.dependencies]
 cpal = "0.18"
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Devices_Display", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.62", features = [
+    "Foundation",
+    "Graphics_Capture",
+    "Graphics_DirectX_Direct3D11",
+    "Win32_Devices_Display",
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+    "Win32_System_WinRT_Direct3D11",
+    "Win32_System_WinRT_Graphics_Capture",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 # macOS 14+: screen pictures through ScreenCaptureKit (sck.rs).
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -80,6 +95,8 @@ dispatch2 = "0.3"
 # The continuous screen stream (scstream.rs): sample and pixel buffers.
 objc2-core-media = "0.3"
 objc2-core-video = "0.3"
+# The Mac's own video encoder (vtenc.rs).
+objc2-video-toolbox = "0.3"
 block2 = "0.6"
 
 [dev-dependencies]

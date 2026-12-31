@@ -1,7 +1,8 @@
 //! Picture settings: how big the stream is, how many frames a second, and
 //! whether to save battery (fewer bits). A default in Settings; each device
-//! may have its own. The defaults match DeskSpan before this setting existed
-//! (30 fps, very wide screens halved, about 8 Mbit/s at 1080p).
+//! may have its own. The default is 60 fps on a Mac, whose video chip makes
+//! the picture, and 30 elsewhere, where the processor does; very wide screens
+//! are halved.
 
 use serde::{Deserialize, Serialize};
 
@@ -30,7 +31,7 @@ impl Default for Quality {
     fn default() -> Self {
         Quality {
             size: Size::Balanced,
-            fps: 30,
+            fps: if cfg!(target_os = "macos") { 60 } else { 30 },
             saver: false,
         }
     }
@@ -78,11 +79,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn defaults_match_the_old_fixed_values() {
+    fn defaults() {
         let q = Quality::default();
-        assert_eq!(q.fps(), 30);
+        assert_eq!(q.fps(), if cfg!(target_os = "macos") { 60 } else { 30 });
         assert_eq!(q.max_width(), 2560);
-        let b = q.bitrate(1920, 1080);
+        let b = Quality { fps: 30, ..q }.bitrate(1920, 1080);
         assert!((7_500_000..=8_500_000).contains(&b), "{b}");
         // An old settings file without the field reads as the default.
         let back: Quality = serde_json::from_str("{}").unwrap();

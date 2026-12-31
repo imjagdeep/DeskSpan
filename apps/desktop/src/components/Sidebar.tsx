@@ -1,24 +1,23 @@
 import logo from "../assets/logo.png";
 import { useHub } from "../lib/hub";
 import { SideNav, type NavGroup } from "../shell/SideNav";
-import { AccountIcon, ConnectIcon, DevicesIcon, DisplaysIcon, OrganizeIcon, SettingsIcon, ShareIcon } from "./Icons";
+import { AccountIcon, ConnectIcon, DevicesIcon, DisplaysIcon, HomeIcon, SettingsIcon } from "./Icons";
 
-export type Page = "matrix" | "share" | "connect" | "devices" | "displays" | "account" | "settings";
+/** "details" (figures and log) is reached from Help and Settings, not the sidebar. */
+export type Page = "home" | "details" | "connect" | "devices" | "displays" | "account" | "settings";
 
 /** The pages in sidebar order (the View menu and Ctrl+1… use it too). */
-export const PAGES: { page: Page; label: string; group: string }[] = [
-  { page: "matrix", label: "Device Matrix", group: "Screens" },
-  { page: "share", label: "Share screen", group: "Screens" },
-  { page: "connect", label: "Connect", group: "Screens" },
-  { page: "devices", label: "Paired devices", group: "Screens" },
+export const PAGES: { page: Exclude<Page, "details">; label: string; group: string }[] = [
+  { page: "home", label: "Home", group: "Screens" },
+  { page: "devices", label: "My devices", group: "Screens" },
+  { page: "connect", label: "View a computer", group: "Screens" },
   { page: "displays", label: "Displays", group: "Screens" },
   { page: "account", label: "Account", group: "App" },
   { page: "settings", label: "Settings", group: "App" },
 ];
 
-const ICONS: Record<Page, (p: { size?: number }) => React.ReactElement> = {
-  matrix: OrganizeIcon,
-  share: ShareIcon,
+const ICONS: Record<Exclude<Page, "details">, (p: { size?: number }) => React.ReactElement> = {
+  home: HomeIcon,
   connect: ConnectIcon,
   devices: DevicesIcon,
   displays: DisplaysIcon,
@@ -35,7 +34,7 @@ export function Sidebar({ page, onNavigate }: { page: Page; onNavigate: (p: Page
     g.items.push({ page: p.page, label: p.label, Icon: ICONS[p.page] });
   }
   const n = hub?.sessions.length ?? 0;
-  const state = !hub ? "…" : !hub.running ? "Not sharing" : n === 0 ? "Sharing · no screens yet" : n === 1 ? "Sharing · 1 screen" : `Sharing · ${n} screens`;
+  const state = !hub ? "…" : !hub.running ? "Sharing is off" : n === 0 ? "Ready to connect" : n === 1 ? "1 screen connected" : `${n} screens connected`;
   return (
     <SideNav
       appName="DeskSpan"
@@ -43,7 +42,6 @@ export function Sidebar({ page, onNavigate }: { page: Page; onNavigate: (p: Page
       groups={groups}
       page={page}
       onNavigate={onNavigate}
-      footTitle={hub?.running ? "Receivers on your network can connect" : undefined}
       foot={
         <>
           <span className={hub?.running ? "dot on" : "dot"} />

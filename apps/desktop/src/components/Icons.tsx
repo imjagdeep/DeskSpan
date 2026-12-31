@@ -297,3 +297,31 @@ export const DevicesIcon = (p: IconProps) => (
     <rect x="15" y="9" width="5.5" height="11" rx="1.2" />
   </Svg>
 );
+
+export const SoundIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M4 9.5v5h3.2L12 18.5v-13L7.2 9.5z" />
+    <path d="M15.5 9a4.2 4.2 0 0 1 0 6" />
+    <path d="M18 6.5a7.8 7.8 0 0 1 0 11" />
+  </Svg>
+);
+export const TouchIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M9 12.5V5.8a1.7 1.7 0 0 1 3.4 0v5" />
+    <path d="M12.4 10.8a1.6 1.6 0 0 1 3.2 0v.9a1.5 1.5 0 0 1 3 .2v3.3a5.3 5.3 0 0 1-5.3 5.3h-.8a5.3 5.3 0 0 1-4.2-2L5.2 14.6a1.5 1.5 0 0 1 2.2-2L9 14.2" />
+  </Svg>
+);
+export const WifiIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M3.5 9.5a12.5 12.5 0 0 1 17 0" />
+    <path d="M6.6 13a8 8 0 0 1 10.8 0" />
+    <path d="M9.6 16.3a3.6 3.6 0 0 1 4.8 0" />
+    <path d="M12 19.3v.1" />
+  </Svg>
+);
+export const UsbIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <rect x="8" y="3.5" width="8" height="6" rx="1" />
+    <path d="M6.5 9.5h11v4a5.5 5.5 0 0 1-11 0zM12 19v2" />
+  </Svg>
+);

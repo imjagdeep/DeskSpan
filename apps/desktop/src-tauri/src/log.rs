@@ -1,4 +1,4 @@
-//! The newest log lines, kept in memory for the Session Inspector (and still
+//! The newest log lines, kept in memory for Connection details (and still
 //! printed to stderr). Nothing is written to disk.
 
 use std::collections::VecDeque;

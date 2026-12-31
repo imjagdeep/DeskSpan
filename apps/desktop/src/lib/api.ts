@@ -19,6 +19,10 @@ export interface Settings {
   autostart_applied: boolean;
   /** Send the computer's sound to the devices. */
   sound: boolean;
+  /** Devices become an extra display; off: they show a copy. */
+  extend: boolean;
+  /** Newly allowed devices may use touch, pen, mouse and keys here. */
+  control: boolean;
   /** The main screen's picture, and devices without their own. */
   picture: Picture;
 }
@@ -87,6 +91,19 @@ export interface RequestView {
   address: string;
   /** another computer (Connect), not a phone or tablet */
   computer: boolean;
+  link: Link;
+}
+
+/** Another computer asks to use this one as its screen. */
+export interface Invited {
+  id: number;
+  host: string;
+}
+
+/** What macOS lets DeskSpan do; always yes elsewhere. */
+export interface Permissions {
+  screen: boolean;
+  control: boolean;
 }
 
 export interface UsbPhone {
@@ -105,6 +122,9 @@ export interface UsbView {
 export interface HubStatus {
   running: boolean;
   port: number;
+  /** why sharing couldn't start */
+  problem: { kind: "port-busy" | "other"; text: string } | null;
+  /** best first; empty while sharing: this computer is on no network */
   urls: string[];
   pair_url: string | null;
   code: string | null;
@@ -173,7 +193,7 @@ export interface FoundComputer {
   /** "ip:port", on this computer's network where possible */
   address: string;
   addresses: string[];
-  /** a phone or tablet: "ipad", "iphone", "android" */
+  /** as a screen: "ipad", "iphone", "android", "computer" */
   kind: string | null;
 }
 
@@ -204,6 +224,12 @@ export const api = {
   recentLog: () => invoke<string[]>("recent_log"),
   /** Show the picture on a connected device now: a copy, or an extra display. */
   showOn: (session: number, extend: boolean) => invoke<void>("session_show", { session, extend }),
+  /** The picture isn't coming: start it again. */
+  restartPicture: (session: number) => invoke<void>("session_restart", { session }),
+  /** Another computer asks this one to be its screen. */
+  invited: () => invoke<Invited | null>("screen_invite"),
+  answerInvite: (id: number, yes: boolean) => invoke<void>("answer_invite", { id, yes }),
+  permissions: () => invoke<Permissions>("permissions"),
   disconnect: (session: number) => invoke<void>("session_disconnect", { session }),
   videoStatus: () => invoke<VideoStatus>("video_status"),
   /** A fresh QR link and code; the old ones stop working. */
@@ -227,7 +253,7 @@ export const api = {
   setPicture: (id: string, picture: Picture | null) => invoke<void>("device_set_picture", { id, picture }),
   renameDevice: (id: string, name: string) => invoke<void>("device_rename", { id, name }),
 
-  openLink: (id: "site" | "repo" | "issues" | "releases" | "developer" | "screen-permission" | "wifi" | "hotspot" | LabToolId) =>
+  openLink: (id: "site" | "repo" | "issues" | "releases" | "developer" | "page" | "screen-permission" | "control-permission" | "wifi" | "hotspot" | LabToolId) =>
     invoke<void>("open_link", { id }),
   /** The other DeskLab tools and whether each is installed here. */
   desklabTools: () => invoke<LabTool[]>("desklab_tools"),

@@ -52,8 +52,10 @@ export type Outbound =
 export type Inbound =
   | { t: "need-code" }
   | { t: "wrong-code"; left: number }
-  | { t: "wait" }
-  | { t: "denied" }
+  /** the computer's name; missing from DeskSpan before 0.2 */
+  | { t: "wait"; host?: string }
+  /** late: nobody answered in time */
+  | { t: "denied"; late?: boolean }
   | { t: "welcome"; id: string; key?: string; host: string; control: boolean }
   | { t: "offer"; sdp: string }
   | { t: "ice"; c: RTCIceCandidateInit }
@@ -76,6 +78,10 @@ export function parseInbound(text: string): Inbound | null {
   if (typeof t !== "string" || !KINDS.has(t)) return null;
   const o = m as Record<string, unknown>;
   switch (t) {
+    case "wait":
+      return o.host === undefined || typeof o.host === "string" ? (o as unknown as Inbound) : null;
+    case "denied":
+      return o.late === undefined || typeof o.late === "boolean" ? (o as unknown as Inbound) : null;
     case "wrong-code":
       return typeof o.left === "number" ? (o as unknown as Inbound) : null;
     case "welcome":

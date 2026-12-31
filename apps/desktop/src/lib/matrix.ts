@@ -1,4 +1,4 @@
-// The Device Matrix's rows and figures, worked out from what the computer
+// The rows of Connection details and figures, worked out from what the computer
 // reports. No React here except the "which one is selected" store.
 
 import { useSyncExternalStore } from "react";
@@ -65,7 +65,7 @@ export function cableHint(c: Cable, hub: HubStatus): string | null {
   const plain = (s: string) => s.replace(/-/g, "").toLowerCase();
   const apple = hub.apple.find((d) => plain(d.serial) === plain(c.id));
   const android = hub.usb.phones.find((p) => plain(p.serial) === plain(c.id));
-  if (!hub.running && (c.data === "usb2" || c.data === "usb3")) return "Start sharing to use this cable.";
+  if (!hub.running && (c.data === "usb2" || c.data === "usb3")) return "Turn on sharing to use this cable.";
   if (apple) return apple.state === "ready" ? "Ready: DeskSpan on it can connect over this cable." : "Open the DeskSpan app on it.";
   if (android) return android.state === "ready" ? "Ready: DeskSpan on it can connect over this cable." : android.state === "allow" ? "Tap Allow on it (USB debugging)." : "Not responding: unplug it and plug it in again.";
   return null;

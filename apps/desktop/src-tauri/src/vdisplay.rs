@@ -19,13 +19,24 @@ use objc2::runtime::{AnyClass, AnyObject};
 use objc2_foundation::{NSArray, NSSize, NSString};
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::mpsc;
+use std::sync::{mpsc, Mutex, PoisonError};
 use std::time::Duration;
 use tauri::AppHandle;
 
 thread_local! {
     /// Main thread only: the live displays (dropping one removes it).
     static DISPLAYS: RefCell<HashMap<u32, Retained<AnyObject>>> = RefCell::new(HashMap::new());
+}
+
+/// Vendor ("DS") and product ("SP") numbers of the displays made here.
+pub const MAKER: (u32, u32) = (0x4453, 0x5350);
+
+/// Who each display was made for; macOS names it only after a while.
+static NAMES: Mutex<Vec<(u32, String)>> = Mutex::new(Vec::new());
+
+pub fn name_of(id: u32) -> Option<String> {
+    let names = NAMES.lock().unwrap_or_else(PoisonError::into_inner);
+    names.iter().find(|(i, _)| *i == id).map(|(_, n)| n.clone())
 }
 
 /// True when this Mac has the virtual display classes.
@@ -78,6 +89,10 @@ pub fn resize(app: &AppHandle, id: u32, plan: DisplayPlan) {
 pub fn remove(app: &AppHandle, id: u32) {
     let done = app.run_on_main_thread(move || {
         DISPLAYS.with(|d| d.borrow_mut().remove(&id));
+        NAMES
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|(i, _)| *i != id);
     });
     if let Err(e) = done {
         tracing::warn!("cannot remove virtual display {id}: {e}");
@@ -139,8 +154,8 @@ unsafe fn create_here(name: &str, serial: u32, plan: DisplayPlan) -> Result<u32,
     );
     let _: () = msg_send![&*desc, setSizeInMillimeters: mm];
     // macOS remembers each display's arrangement by vendor/product/serial.
-    let _: () = msg_send![&*desc, setVendorID: 0x4453u32]; // "DS"
-    let _: () = msg_send![&*desc, setProductID: 0x5350u32]; // "SP"
+    let _: () = msg_send![&*desc, setVendorID: MAKER.0];
+    let _: () = msg_send![&*desc, setProductID: MAKER.1];
     let _: () = msg_send![&*desc, setSerialNum: serial];
 
     let alloc: Allocated<AnyObject> = msg_send![disp_cls, alloc];
@@ -159,5 +174,9 @@ unsafe fn create_here(name: &str, serial: u32, plan: DisplayPlan) -> Result<u32,
         plan.scale
     );
     DISPLAYS.with(|d| d.borrow_mut().insert(id, display));
+    NAMES
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push((id, name.trim_start_matches("DeskSpan – ").to_string()));
     Ok(id)
 }

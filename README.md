@@ -10,12 +10,12 @@ Part of **DeskLab**, free tools by the same developer: [getdesklab.com](https://
 
 ## How it works
 
-1. Open DeskSpan on the computer and press **Start sharing**.
+1. Open DeskSpan on the computer and choose **Extend Desktop** or **Mirror Screen**.
 2. On the phone or tablet, open the DeskSpan app and choose the computer, or scan the QR code (or open the link and type the 6-digit code).
 3. Allow the device on the computer, optionally with control (touch, pen, mouse).
 4. The device now shows your screen. Allowed devices reconnect by themselves.
 
-The **Device Matrix** lists every device with its connection (`USB-TUNNEL`, `WIFI-5GHZ`, …), its latency and **Mirror**, **Extend** and **Disconnect**. The **Session Inspector** next to it shows resolution, codec, frame rate, bitrate, dropped frames, what the USB port and cable can do, and the log.
+While a device is connected, Home shows how it is going and has **Extend / Mirror**, **Audio**, **Touch & pen** and **Disconnect**. Speed, picture size and the log for each device are under Help, **Connection details**.
 
 ## Privacy and security
 

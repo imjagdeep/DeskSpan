@@ -2,7 +2,7 @@
 
 ```
 apps/desktop      Windows, macOS and Linux app (Tauri 2: Rust host + React window)
-  src/            the window: Device Matrix, Session Inspector, settings
+  src/            the window: Home, connection details, settings
   receiver/       the page any browser can open to become a screen
   src-tauri/      sharing, pairing, capture, encoding, WebRTC, input, tray
 apps/android      Android app (Kotlin, Jetpack Compose)

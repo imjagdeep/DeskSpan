@@ -3,8 +3,9 @@
 
 import "./style.css";
 import { toScreen } from "./geometry";
-import { guessDeviceName, parseInbound, type Auth, type InputEvent, type Outbound, type ScreenInfo } from "@deskspan/protocol";
-import { label, summarize, telemetry, type Stat } from "./stats";
+import { guessDeviceName, type InputEvent, type ScreenInfo } from "@deskspan/protocol";
+import { card, Flow, type Saved, type View } from "./flow";
+import { lagging, summarize, telemetry, type Stat } from "./stats";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -18,42 +19,38 @@ const HOST = (() => {
 // the screen already, and ?name= is that computer's name.
 const PARAMS = new URLSearchParams(location.search);
 const IN_APP = PARAMS.get("viewer") === "1";
+/** ...in a window that goes full screen when the title asks (lib.rs). */
+const APP_FULL = IN_APP && PARAMS.get("full") === "1";
 const APP_NAME = (PARAMS.get("name") ?? "").slice(0, 60);
 const video = $<HTMLVideoElement>("screen");
+const last = $<HTMLCanvasElement>("last");
 const panel = $<HTMLElement>("panel");
+const spinner = $<HTMLElement>("spinner");
 const title = $<HTMLElement>("title");
 const text = $<HTMLElement>("text");
 const codeForm = $<HTMLFormElement>("code-form");
 const codeInput = $<HTMLInputElement>("code");
-const nameInput = $<HTMLInputElement>("name");
-const actions = $<HTMLElement>("actions");
-const retry = $<HTMLButtonElement>("retry");
+const go = $<HTMLButtonElement>("go");
+const close = $<HTMLButtonElement>("close");
+const handle = $<HTMLButtonElement>("handle");
 const bar = $<HTMLElement>("bar");
-const barHost = $<HTMLElement>("bar-host");
+const infoBtn = $<HTMLButtonElement>("info");
+const dot = $<HTMLElement>("dot");
+const slow = $<HTMLElement>("slow");
 const soundBtn = $<HTMLButtonElement>("sound");
-const statsEl = $<HTMLElement>("stats");
+const touchBtn = $<HTMLButtonElement>("touch");
 const fullBtn = $<HTMLButtonElement>("full");
 const leaveBtn = $<HTMLButtonElement>("leave");
-const fsPrompt = $<HTMLElement>("fs-prompt");
-const fsGo = $<HTMLButtonElement>("fs-go");
-const fsSkip = $<HTMLButtonElement>("fs-skip");
-const home = $<HTMLElement>("home");
-const goScreen = $<HTMLButtonElement>("go-screen");
-const goSend = $<HTMLButtonElement>("go-send");
-const sendPanel = $<HTMLElement>("send");
+const about = $<HTMLElement>("about");
+const aboutTitle = $<HTMLElement>("about-title");
+const aboutText = $<HTMLElement>("about-text");
+const first = $<HTMLButtonElement>("first");
 const filesInput = $<HTMLInputElement>("files");
 const cameraInput = $<HTMLInputElement>("camera");
 const sendList = $<HTMLUListElement>("send-list");
-const sendBack = $<HTMLButtonElement>("send-back");
-const homeBtn = $<HTMLButtonElement>("home-btn");
 
 // ---------- saved device (browser storage; may be unavailable) ----------
 
-interface Saved {
-  id?: string;
-  key?: string;
-  name?: string;
-}
 // One pairing per computer: the app talks to several from one origin.
 const STORE = HOST === location.host ? "deskspan-device" : `deskspan-device@${HOST}`;
 
@@ -88,331 +85,247 @@ let token: string | null = null;
   if (location.hash) history.replaceState(null, "", location.pathname);
 }
 
-// ---------- screens of the panel ----------
+// ---------- what is on screen ----------
 
-type View = "connecting" | "code" | "wait" | "message" | "live" | "home" | "send";
+const live = () => document.body.classList.contains("live");
+let brief = 0;
 
-function show(view: View, heading = "", body = "", canRetry = false) {
-  const live = view === "live";
-  if (live && !document.body.classList.contains("live")) offerFullScreen();
-  if (!live) fsPrompt.hidden = true;
-  document.body.classList.toggle("live", live);
-  panel.hidden = live;
-  codeForm.hidden = view !== "code";
-  home.hidden = view !== "home";
-  sendPanel.hidden = view !== "send";
-  actions.hidden = !canRetry;
-  title.textContent = heading;
-  text.textContent = body;
-  if (view === "code") {
-    nameInput.value = deviceName();
-    window.setTimeout(() => codeInput.focus(), 50);
+function show(v: View) {
+  const c = card(v);
+  const on = v.k === "live";
+  document.body.classList.toggle("live", on);
+  document.body.classList.toggle("frozen", v.k === "lost");
+  // A drop of a second or two only holds the picture still.
+  if (v.k !== "lost") {
+    window.clearTimeout(brief);
+    brief = 0;
+    document.body.classList.remove("brief");
+  } else if (!brief) {
+    document.body.classList.add("brief");
+    brief = window.setTimeout(() => document.body.classList.remove("brief"), 2000);
+  }
+  panel.hidden = on;
+  spinner.hidden = !c.busy;
+  if (title.textContent !== c.title) title.textContent = c.title;
+  if (text.textContent !== c.text) text.textContent = c.text;
+  const wasCode = !codeForm.hidden;
+  codeForm.hidden = v.k !== "code";
+  if (v.k === "code" && !wasCode) codeInput.focus();
+  go.hidden = c.go === null;
+  go.textContent = c.go;
+  close.hidden = c.close === null;
+  close.textContent = c.close;
+  if (on) {
+    aboutTitle.textContent = `Connected to ${v.host}`;
+    requestWake();
+    flashBar();
+    offerFirstTap();
+  } else {
+    releaseKeys();
+    touches.clear();
+    hideBar();
+    handle.hidden = true;
+    first.hidden = true;
+    if (v.k === "ended") {
+      releaseWake();
+      // Nothing to see any more: give the screen back, and fill it next time.
+      if (appFull) {
+        askAppFull(false);
+        offered = false;
+      }
+    }
   }
 }
 
 // ---------- connection ----------
 
-let ws: WebSocket | null = null;
 let pc: RTCPeerConnection | null = null;
 let input: RTCDataChannel | null = null;
+/** the computer lets this device control it */
 let control = false;
-let leaving = false;
-let welcomed = false;
-let retryDelay = 1000;
-let pendingAuth: Auth | null = null;
-let host = "the computer";
-/** This device's id and key, for uploads (also kept if storage is blocked). */
-let creds: { id: string; key: string } | null = saved.id && saved.key ? { id: saved.id, key: saved.key } : null;
-
-// The screen comes back by itself after a reconnect if it was in use.
-const AUTO_SCREEN = HOST === location.host ? "deskspan-auto-screen" : `deskspan-auto-screen@${HOST}`;
-function autoScreen(): boolean {
-  try {
-    return localStorage.getItem(AUTO_SCREEN) === "1";
-  } catch {
-    return false;
-  }
-}
-function setAutoScreen(on: boolean) {
-  try {
-    if (on) localStorage.setItem(AUTO_SCREEN, "1");
-    else localStorage.removeItem(AUTO_SCREEN);
-  } catch {
-    // Not remembered: the home page shows after a reconnect.
-  }
-}
-
-function showHome() {
-  show("home", `Connected to ${host}`, "What would you like to do?");
-}
-
-function startScreen() {
-  setAutoScreen(true);
-  send({ t: "screen-start" });
-  show("message", `Connected to ${host}`, "Starting the screen…");
-  requestWake();
-}
-
-function stopScreen() {
-  setAutoScreen(false);
-  send({ t: "screen-stop" });
-  closePeer();
-  showHome();
-}
+/** ...and the person here wants touches to go there */
+let touchOn = true;
 
 function screenInfo(): ScreenInfo {
   return { w: Math.round(window.innerWidth), h: Math.round(window.innerHeight), dpr: window.devicePixelRatio || 1 };
 }
 
-function send(m: Outbound) {
-  if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m));
-}
+const flow = new Flow(
+  {
+    open: (on) => {
+      const sock = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${HOST}/ws`);
+      sock.onopen = on.open;
+      sock.onmessage = (ev) => {
+        if (typeof ev.data === "string") on.message(ev.data);
+      };
+      sock.onclose = on.close;
+      return {
+        send: (t) => {
+          if (sock.readyState === WebSocket.OPEN) sock.send(t);
+        },
+        close: () => sock.close(),
+      };
+    },
+    show,
+    offer: onOffer,
+    ice: (c) => void pc?.addIceCandidate(c).catch((e: unknown) => console.warn("ice", e)),
+    stop: closePeer,
+    control: (on) => {
+      if (!on) releaseKeys();
+      control = on;
+      controls();
+    },
+    saved: () => saved,
+    save: (s) => {
+      saved = s;
+      save(s);
+    },
+    name: deviceName,
+    screen: screenInfo,
+  },
+  token,
+  IN_APP,
+);
 
-// A device already paired uses its key even when opened with a pairing link
-// (DeskSpan opens the page with one over the USB cable); the link is the
-// fallback if the key stopped working.
-function authNow(): Auth | null {
-  if (pendingAuth) return pendingAuth;
-  if (saved.id && saved.key) return { kind: "device", id: saved.id, key: saved.key };
-  if (token) return { kind: "token", token };
-  // A DeskSpan window: the other computer just asks its user.
-  if (IN_APP) return { kind: "ask" };
-  return null;
-}
-
-function hello(auth: Auth) {
-  send({ t: "hello", name: deviceName(), screen: screenInfo(), auth, viewer: IN_APP });
-}
-
-function connect() {
-  leaving = false;
-  welcomed = false;
-  const auth = authNow();
-  if (!auth) {
-    show("code", "Connect to your computer", "Open DeskSpan on the computer and press Start sharing. Then type the code it shows.");
-    return;
-  }
-  show("connecting", "Connecting…", "");
-  const url = `${location.protocol === "https:" ? "wss" : "ws"}://${HOST}/ws`;
-  const sock = new WebSocket(url);
-  ws = sock;
-  sock.onopen = () => {
-    retryDelay = 1000;
-    hello(auth);
-  };
-  sock.onmessage = (ev) => {
-    if (typeof ev.data === "string") void onMessage(ev.data);
-  };
-  sock.onclose = () => {
-    if (ws !== sock) return;
-    ws = null;
-    closePeer();
-    if (leaving) return;
-    if (welcomed) {
-      // Dropped (Wi-Fi blip, computer asleep): keep trying quietly.
-      show("message", "Connection lost", "Trying again…");
-      window.setTimeout(connect, retryDelay);
-      retryDelay = Math.min(retryDelay * 2, 15000);
-    } else {
-      show("message", "Can't reach the computer", "Check that DeskSpan is sharing and that this device is on the same network.", true);
-    }
-  };
-}
-
-async function onMessage(raw: string) {
-  const m = parseInbound(raw);
-  if (!m) return;
-  switch (m.t) {
-    case "need-code": {
-      // Saved key no longer valid, or the link expired.
-      const hadKey = !!(saved.id && saved.key);
-      pendingAuth = null;
-      saved = { name: saved.name };
-      creds = null;
-      save(saved);
-      if (hadKey && token) {
-        // Try the pairing link this page was opened with.
-        hello({ kind: "token", token });
-        break;
-      }
-      token = null;
-      if (IN_APP) {
-        hello({ kind: "ask" });
-        break;
-      }
-      show("code", "Enter the code", "Open DeskSpan on the computer: the code is under the QR code.");
-      break;
-    }
-    case "wrong-code":
-      pendingAuth = null;
-      show("code", "That code didn't match", m.left > 0 ? `${m.left} tries left before the computer makes a new code.` : "The computer made a new code. Type the new one.");
-      break;
-    case "wait":
-      token = null;
-      pendingAuth = null;
-      show(
-        "wait",
-        IN_APP ? "Click Allow on the other computer" : "Allow this device on the computer",
-        `DeskSpan on the computer is asking whether "${deviceName()}" may connect.`,
-      );
-      break;
-    case "denied":
-      show("message", "Not allowed", "The computer said no. You can ask again.", true);
-      leaving = true;
-      break;
-    case "welcome":
-      welcomed = true;
-      control = m.control;
-      if (m.key) {
-        saved = { id: m.id, key: m.key, name: deviceName() };
-        save(saved);
-        creds = { id: m.id, key: m.key };
-      }
-      host = m.host;
-      barHost.textContent = m.host;
-      // In a DeskSpan window the screen is the point: start it straight away.
-      if (IN_APP || autoScreen()) startScreen();
-      else showHome();
-      break;
-    case "offer":
-      await onOffer(m.sdp);
-      break;
-    case "ice":
-      try {
-        await pc?.addIceCandidate(m.c);
-      } catch (e) {
-        console.warn("ice", e);
-      }
-      break;
-    case "control":
-      // Turned on or off on the computer while connected.
-      control = m.on;
-      break;
-    case "notice":
-      // E.g. why there's no picture; shown until the picture arrives.
-      if (!document.body.classList.contains("live")) show("message", "No picture yet", m.text, true);
-      break;
-    case "bye":
-      leaving = true;
-      closePeer();
-      show("message", "Disconnected", m.reason, true);
-      break;
-  }
-}
-
-async function onOffer(sdp: string) {
-  closePeer();
+async function onOffer(sdp: string): Promise<string> {
   // Same network only: no STUN/TURN servers, nothing leaves the network.
   const peer = new RTCPeerConnection({ iceServers: [] });
   pc = peer;
   peer.onicecandidate = (ev) => {
-    if (ev.candidate) send({ t: "ice", c: ev.candidate.toJSON() });
+    if (ev.candidate && pc === peer) flow.send({ t: "ice", c: ev.candidate.toJSON() });
   };
   peer.ontrack = (ev) => {
     const stream = ev.streams[0] ?? new MediaStream([ev.track]);
     if (video.srcObject !== stream) video.srcObject = stream;
     // Only offer sound when the computer sends some.
     soundBtn.hidden = stream.getAudioTracks().length === 0;
-    void video.play().catch(() => undefined);
-    show("live");
+    play();
   };
   peer.ondatachannel = (ev) => {
     if (ev.channel.label === "input") input = ev.channel;
   };
   peer.onconnectionstatechange = () => {
-    if (peer.connectionState === "failed") show("message", "The picture stopped", "Reconnecting…");
+    if (peer.connectionState === "failed" && pc === peer) flow.pictureFailed();
   };
-  try {
-    await peer.setRemoteDescription({ type: "offer", sdp });
-    const answer = await peer.createAnswer();
-    await peer.setLocalDescription(answer);
-    send({ t: "answer", sdp: peer.localDescription?.sdp ?? answer.sdp ?? "" });
-  } catch (e) {
-    console.warn("offer", e);
-    show("message", "This browser can't show the picture", "Try a current version of Safari, Chrome, Edge or Firefox.", true);
-  }
+  await peer.setRemoteDescription({ type: "offer", sdp });
+  const answer = await peer.createAnswer();
+  await peer.setLocalDescription(answer);
+  return peer.localDescription?.sdp ?? answer.sdp ?? "";
 }
 
-// ---------- "30 fps · 42 ms" in the bar ----------
+/** Some browsers (Low Power Mode on an iPhone) refuse to start without a tap. */
+function play() {
+  video.play().catch((e: unknown) => {
+    if (e instanceof DOMException && e.name === "NotAllowedError") {
+      if (!video.muted) {
+        // A new picture may start silently at least.
+        setMuted(true);
+        play();
+        return;
+      }
+      first.textContent = "Tap to show the screen";
+      first.hidden = false;
+    }
+  });
+}
+
+// "Live" is when a picture is really there, not when one was promised.
+for (const e of ["playing", "resize", "timeupdate"]) {
+  video.addEventListener(e, () => {
+    if (pc && video.videoWidth > 0 && video.readyState >= 2) flow.firstFrame();
+  });
+}
+
+// ---------- how it is going ----------
 
 let lastVideo: Stat | null = null;
+let slowFor = 0;
 window.setInterval(() => {
   const peer = pc;
   if (!peer) return;
   peer
     .getStats()
     .then((report) => {
+      if (pc !== peer) return;
       const all = [...report.values()] as Stat[];
-      const { summary, video: v } = summarize(all, lastVideo);
       // The computer shows these and fits the picture to the network.
       const t = telemetry(all, lastVideo);
-      if (t) send({ t: "stats", ...t });
-      lastVideo = v;
-      statsEl.textContent = label(summary);
+      lastVideo = summarize(all, lastVideo).video;
+      if (!t) return;
+      flow.send({ t: "stats", ...t });
+      // Three seconds in a row, so one hiccup doesn't raise it.
+      slowFor = lagging(t) ? slowFor + 1 : 0;
+      health(slowFor >= 3);
     })
-    .catch(() => undefined);
+    .catch((e: unknown) => console.warn("stats", e));
 }, 1000);
+
+function health(bad: boolean) {
+  dot.classList.toggle("warn", bad);
+  slow.hidden = !bad;
+  infoBtn.setAttribute("aria-label", bad ? "Slow connection. Details" : "Connected. Details");
+  aboutText.textContent = bad ? "Slow connection. Move closer to the router, or use a USB cable." : "Working smoothly.";
+}
+health(false);
 
 function closePeer() {
   input = null;
   lastVideo = null;
-  statsEl.textContent = "";
-  if (pc) {
-    pc.onicecandidate = null;
-    pc.ontrack = null;
-    pc.close();
-    pc = null;
-  }
+  slowFor = 0;
+  health(false);
+  if (!pc) return;
+  keepLast();
+  pc.onicecandidate = null;
+  pc.ontrack = null;
+  pc.onconnectionstatechange = null;
+  pc.close();
+  pc = null;
   video.srcObject = null;
 }
 
-// ---------- the code form and buttons ----------
+/** The last picture stays, dimmed, while it reconnects. */
+function keepLast() {
+  if (!video.videoWidth || video.readyState < 2) return;
+  last.width = video.videoWidth;
+  last.height = video.videoHeight;
+  last.getContext("2d")?.drawImage(video, 0, 0);
+}
+
+// ---------- the card's buttons ----------
 
 codeForm.addEventListener("submit", (ev) => {
   ev.preventDefault();
   const code = codeInput.value.replace(/\D/g, "");
-  if (code.length !== 6) {
-    codeInput.focus();
-    return;
-  }
-  saved = { ...saved, name: nameInput.value.trim().slice(0, 60) || deviceName() };
-  save(saved);
   codeInput.value = "";
-  pendingAuth = { kind: "code", code };
-  if (ws && ws.readyState === WebSocket.OPEN) {
-    show("connecting", "Checking the code…");
-    hello(pendingAuth);
-  } else {
-    connect();
-  }
+  if (code.length === 6) flow.submit(code);
+  else codeInput.focus();
 });
-
-retry.addEventListener("click", () => {
-  ws?.close();
-  ws = null;
-  connect();
+// The sixth digit is enough.
+codeInput.addEventListener("input", () => {
+  if (codeInput.value.replace(/\D/g, "").length === 6) codeForm.requestSubmit();
 });
+$("ask").addEventListener("click", () => flow.ask());
+go.addEventListener("click", () => flow.retry());
+close.addEventListener("click", () => flow.leave());
+window.addEventListener("online", () => flow.wake());
 
-goScreen.addEventListener("click", startScreen);
-homeBtn.addEventListener("click", stopScreen);
-goSend.addEventListener("click", () => show("send", `Send to ${host}`, "Files go to its Downloads folder."));
-sendBack.addEventListener("click", showHome);
+// ---------- send files ----------
+
 filesInput.addEventListener("change", () => void sendFiles(filesInput));
 cameraInput.addEventListener("change", () => void sendFiles(cameraInput));
-
-// ---------- send files (DeskLab Link) ----------
+$("camera-row").hidden = !navigator.maxTouchPoints;
 
 /** One file to /api/send, with progress. Resolves with the saved name. */
 function upload(file: File, bar: HTMLProgressElement): Promise<string> {
   return new Promise((resolve, reject) => {
-    if (!creds) {
-      reject(new Error("This device isn't paired any more. Reconnect with a code."));
+    if (!saved.id || !saved.key) {
+      reject(new Error("connect again first"));
       return;
     }
     const xhr = new XMLHttpRequest();
     xhr.open("POST", `http://${HOST}/api/send?name=${encodeURIComponent(file.name || "photo.jpg")}`);
-    xhr.setRequestHeader("X-DeskSpan-Device", creds.id);
-    xhr.setRequestHeader("X-DeskSpan-Key", creds.key);
+    xhr.setRequestHeader("X-DeskSpan-Device", saved.id);
+    xhr.setRequestHeader("X-DeskSpan-Key", saved.key);
     xhr.upload.onprogress = (e) => {
       if (e.lengthComputable) bar.value = e.loaded / e.total;
     };
@@ -448,9 +361,9 @@ async function sendFiles(picker: HTMLInputElement) {
     li.append(name, bar);
     sendList.prepend(li);
     try {
-      const saved = await upload(file, bar);
+      const stored = await upload(file, bar);
       bar.remove();
-      name.textContent = `${saved} ✓`;
+      name.textContent = `${stored} ✓`;
       name.classList.add("done");
       sent++;
     } catch (e) {
@@ -460,22 +373,65 @@ async function sendFiles(picker: HTMLInputElement) {
     }
   }
   sending = false;
-  if (sent > 0) send({ t: "sent", count: sent });
+  if (sent > 0) flow.send({ t: "sent", count: sent });
 }
 
-leaveBtn.addEventListener("click", () => {
-  leaving = true;
-  ws?.close();
-  ws = null;
-  closePeer();
-  show("message", "Disconnected", "This device is still allowed: tap Try again to reconnect.", true);
+// ---------- the floating controls ----------
+
+leaveBtn.addEventListener("click", () => flow.leave());
+
+function setMuted(m: boolean) {
+  video.muted = m;
+  soundBtn.setAttribute("aria-pressed", String(!m));
+  soundBtn.setAttribute("aria-label", m ? "Turn sound on" : "Turn sound off");
+}
+setMuted(true);
+soundBtn.addEventListener("click", () => {
+  // Browsers only start sound after a tap: this is one.
+  setMuted(!video.muted);
+  play();
 });
 
-soundBtn.addEventListener("click", () => {
-  // Browsers only start sound after a tap.
-  video.muted = !video.muted;
-  soundBtn.textContent = video.muted ? "Sound on" : "Sound off";
-  void video.play().catch(() => undefined);
+function controls() {
+  touchBtn.hidden = !control;
+  touchBtn.setAttribute("aria-pressed", String(touchOn));
+  touchBtn.setAttribute("aria-label", touchOn ? "Stop controlling the computer" : "Control the computer");
+  // While touches go to the computer, a tap can't bring the controls up.
+  handle.hidden = !(live() && control && touchOn);
+}
+touchBtn.addEventListener("click", () => {
+  releaseKeys();
+  touchOn = !touchOn;
+  controls();
+});
+
+let barTimer = 0;
+function flashBar() {
+  bar.hidden = false;
+  bar.classList.remove("away");
+  controls();
+  window.clearTimeout(barTimer);
+  barTimer = window.setTimeout(() => {
+    // Not from under a mouse or the keyboard, or with its panel open.
+    const mouse = window.matchMedia("(hover: hover)").matches && bar.matches(":hover");
+    if (!about.hidden || mouse || bar.querySelector(":focus-visible")) flashBar();
+    else bar.classList.add("away");
+  }, 3000);
+}
+function hideBar() {
+  window.clearTimeout(barTimer);
+  bar.hidden = true;
+  showAbout(false);
+}
+function showAbout(on: boolean) {
+  about.hidden = !on;
+  infoBtn.setAttribute("aria-expanded", String(on));
+}
+infoBtn.addEventListener("click", () => showAbout(about.hidden !== false));
+bar.addEventListener("pointerdown", flashBar);
+handle.addEventListener("click", flashBar);
+document.addEventListener("pointermove", (e) => {
+  if (live() && e.pointerType === "mouse" && (e.clientY < 10 || !(control && touchOn))) flashBar();
 });
 
 // ---------- full screen ----------
@@ -494,47 +450,76 @@ function enterFullScreen() {
   else el.webkitRequestFullscreen?.();
 }
 
-/** Browsers only go full screen after a tap, so offer a big button. */
-let fsSkipped = false;
-function offerFullScreen() {
-  fsPrompt.hidden = IN_APP || fsSkipped || !canFullScreen() || inFullScreen();
+const PLAIN_TITLE = document.title;
+let appFull = false;
+function setAppFull(on: boolean) {
+  appFull = on;
+  document.title = on ? "DeskSpan (full screen)" : PLAIN_TITLE;
+  marksFull();
+}
+if (APP_FULL) {
+  // The window says so when it changed another way.
+  (window as Window & { deskspanFull?: (on: boolean) => void }).deskspanFull = (on) => {
+    // Still on its way there: the first sizes come before it is full.
+    if (on || Date.now() - asked > 1500) setAppFull(on);
+  };
+}
+let asked = 0;
+function askAppFull(on: boolean) {
+  asked = Date.now();
+  setAppFull(on);
 }
 
-fsGo.addEventListener("click", () => {
-  fsPrompt.hidden = true;
-  enterFullScreen();
+const wantsFull = () => !IN_APP && canFullScreen() && !inFullScreen();
+fullBtn.hidden = !APP_FULL && !canFullScreen();
+
+/** Browsers only go full screen after a tap, so offer one big button, once. */
+let offered = false;
+function offerFirstTap() {
+  if (APP_FULL) {
+    // An app may just do it. Left once, it stays a window.
+    if (!offered) askAppFull(true);
+    offered = true;
+    return;
+  }
+  first.hidden = offered || !wantsFull();
+  first.textContent = "Tap for full screen";
+  offered = true;
+  if (!first.hidden) window.setTimeout(() => (first.hidden = true), 6000);
+}
+first.addEventListener("click", () => {
+  first.hidden = true;
+  play();
+  if (wantsFull()) enterFullScreen();
 });
-fsSkip.addEventListener("click", () => {
-  fsSkipped = true;
-  fsPrompt.hidden = true;
-});
-fsPrompt.addEventListener("pointerdown", (e) => e.stopPropagation());
-// Left full screen (swipe, back button): offer it again.
-document.addEventListener("fullscreenchange", () => {
-  if (document.body.classList.contains("live") && !document.fullscreenElement) offerFullScreen();
-});
+function marksFull() {
+  fullBtn.setAttribute("aria-label", appFull || document.fullscreenElement ? "Leave full screen" : "Full screen");
+}
+document.addEventListener("fullscreenchange", marksFull);
+marksFull();
 
 fullBtn.addEventListener("click", () => {
+  if (APP_FULL) return askAppFull(!appFull);
   if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
   else enterFullScreen();
 });
 
-// The toolbar shows on a three-finger tap or a mouse move to the top edge,
-// so normal touches go to the computer.
-let barTimer = 0;
-function flashBar() {
-  bar.hidden = false;
-  window.clearTimeout(barTimer);
-  barTimer = window.setTimeout(() => (bar.hidden = true), 4000);
-}
-bar.addEventListener("pointerdown", (e) => e.stopPropagation());
+// iOS ignores user-scalable=no: no accidental zoom.
+for (const e of ["gesturestart", "gesturechange"]) document.addEventListener(e, (ev) => ev.preventDefault(), { passive: false });
+document.addEventListener(
+  "touchmove",
+  (e) => {
+    if (live() && !about.contains(e.target as Node)) e.preventDefault();
+  },
+  { passive: false },
+);
 
 // ---------- screen size, wake lock ----------
 
 let resizeTimer = 0;
 window.addEventListener("resize", () => {
   window.clearTimeout(resizeTimer);
-  resizeTimer = window.setTimeout(() => send({ t: "screen", ...screenInfo() }), 300);
+  resizeTimer = window.setTimeout(() => flow.send({ t: "screen", ...screenInfo() }), 300);
 });
 
 type WakeLockLike = { release: () => Promise<void> };
@@ -547,17 +532,26 @@ function requestWake() {
     .then((l) => (wake = l))
     .catch(() => undefined);
 }
+function releaseWake() {
+  void wake?.release().catch(() => undefined);
+  wake = null;
+}
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") {
     wake = null;
-    if (welcomed) requestWake();
+    if (live()) {
+      requestWake();
+      // Phones pause the picture in the background.
+      play();
+    }
+    flow.wake();
   }
 });
 
 // ---------- input back to the computer ----------
 
 function sendInput(ev: InputEvent) {
-  if (control && input && input.readyState === "open") input.send(JSON.stringify(ev));
+  if (control && touchOn && input && input.readyState === "open") input.send(JSON.stringify(ev));
 }
 
 const POINTER: Record<string, "t" | "p" | "m"> = { touch: "t", pen: "p", mouse: "m" };
@@ -581,6 +575,11 @@ function pointer(e: PointerEvent, kind: "d" | "m" | "u" | "c") {
 }
 
 video.addEventListener("pointerdown", (e) => {
+  if (!about.hidden) showAbout(false);
+  if (!control || !touchOn) {
+    flashBar();
+    return;
+  }
   if (e.pointerType === "touch") {
     touches.add(e.pointerId);
     if (touches.size >= 3) {
@@ -592,7 +591,6 @@ video.addEventListener("pointerdown", (e) => {
   pointer(e, "d");
 });
 video.addEventListener("pointermove", (e) => {
-  if (e.pointerType === "mouse" && e.clientY < 8) flashBar();
   if (e.buttons || e.pointerType !== "touch") pointer(e, "m");
 });
 video.addEventListener("pointerup", (e) => {
@@ -619,9 +617,18 @@ video.addEventListener("contextmenu", (e) => e.preventDefault());
 const MAC_KEYBOARD = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 const keysDown = new Set<string>();
 function keyEvent(e: KeyboardEvent, kind: "d" | "u") {
-  if (!document.body.classList.contains("live") || !control || !e.code) return;
+  // F11 always switches; Esc leaves, unless it belongs to the other computer.
+  const theirs = live() && control && touchOn;
+  if (APP_FULL && kind === "d" && (e.code === "F11" || (e.code === "Escape" && appFull && !theirs))) {
+    e.preventDefault();
+    if (!e.repeat) askAppFull(!appFull);
+    return;
+  }
+  if (!theirs || !e.code) return;
   // The page's own fields (the code form) keep their keys.
   if (e.target instanceof HTMLInputElement) return;
+  // A button reached with the keyboard is pressed here, not there.
+  if (bar.querySelector(":focus-visible") && ["Enter", "Space", "Tab"].includes(e.code)) return;
   e.preventDefault();
   if (kind === "d") keysDown.add(e.code);
   else if (!keysDown.delete(e.code)) return;
@@ -639,8 +646,5 @@ document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "hidden") releaseKeys();
 });
 
-if (!("RTCPeerConnection" in window)) {
-  show("message", "This browser can't be a screen", "Open this page in a current version of Safari, Chrome, Edge or Firefox.");
-} else {
-  connect();
-}
+if ("RTCPeerConnection" in window) flow.start();
+else show({ k: "ended", host: "", why: "unsupported", text: "" });

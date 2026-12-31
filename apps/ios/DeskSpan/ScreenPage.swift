@@ -1,71 +1,122 @@
-// The computer's screen: the picture, the figures, and touch, Pencil, mouse
-// and keyboard going back.
+// The computer's screen: the picture, the floating controls, and touch,
+// Pencil, mouse and keyboard going back.
 
 import SwiftUI
 import WebRTC
 
 struct ScreenPage: View {
     @EnvironmentObject private var session: Session
-    let video: RTCVideoTrack
-    @AppStorage("figures") private var figures = false
+    /// nil while it is lost: the last picture stays.
+    let video: RTCVideoTrack?
     @State private var bar = true
+    /// Counts every wish to see the controls: each starts the three seconds again.
+    @State private var asked = 0
+    @State private var details = false
+
+    private var live: Bool { session.phase == .live }
+    private var passes: Bool { session.control && session.touch }
 
     var body: some View {
         ZStack(alignment: .top) {
-            Color.black
-            Picture(track: video, session: session) { bar = true }
-            if figures, !bar { Figures(stats: session.stats, cable: session.address?.isCable == true).padding(.top, 8).allowsHitTesting(false) }
-            if bar {
-                HStack(spacing: 10) {
-                    Figures(stats: session.stats, cable: session.address?.isCable == true)
-                    Toggle("Keep figures on", isOn: $figures).toggleStyle(.button).tint(.white)
-                    Button("Disconnect") { session.leave() }.tint(.white)
-                }
-                .font(.footnote.weight(.semibold))
-                .buttonStyle(.bordered)
-                .padding(8)
-                .background(.black.opacity(0.72), in: .capsule)
-                .padding(.top, 14)
-                .task {
-                    try? await Task.sleep(for: .seconds(4))
-                    bar = false
-                }
+            Color.black.ignoresSafeArea()
+            Picture(track: video, session: session, passes: passes, showBar: show).ignoresSafeArea()
+            if live {
+                // While touches go to the computer, a tap can't bring the controls up.
+                if passes, !bar { handle.transition(.opacity) }
+                if bar { controls.padding(.top, 12).transition(.opacity) }
             }
         }
-        .ignoresSafeArea()
+        .animation(.easeOut(duration: 0.25), value: bar)
+        .task(id: "\(asked) \(live) \(details)") {
+            guard live, !details, !UIAccessibility.isVoiceOverRunning else { return }
+            try? await Task.sleep(for: .seconds(3))
+            if !Task.isCancelled { bar = false }
+        }
+        .onChange(of: live) { if live { show() } else { details = false } }
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
         .defersSystemGestures(on: .all)
         .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
-        .accessibilityAction(named: "Show controls") { bar = true }
+        .accessibilityAction(named: "Show controls", show)
+    }
+
+    private func show() {
+        bar = true
+        asked += 1
+    }
+
+    private var handle: some View {
+        Button(action: show) {
+            Capsule().fill(.white.opacity(0.38)).frame(width: 36, height: 4).shadow(color: .black.opacity(0.5), radius: 2)
+                .frame(width: 88, height: 26, alignment: .top).padding(.top, 5).contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Show the controls")
+    }
+
+    private var controls: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 2) {
+                Button { details.toggle() } label: {
+                    HStack(spacing: 8) {
+                        Circle().fill(session.slow ? Calm.warn : Calm.good).frame(width: 10, height: 10)
+                        if session.slow { Text("Slow").font(.footnote.weight(.semibold)).foregroundStyle(Calm.warn) }
+                    }
+                    .frame(minWidth: 48, minHeight: 48)
+                    .contentShape(.rect)
+                }
+                .accessibilityLabel(session.slow ? "Slow connection" : "Connected")
+                if session.hasSound {
+                    tool(session.sound ? "speaker.wave.2" : "speaker.slash", session.sound ? "Turn sound off" : "Turn sound on", on: session.sound) { session.sound.toggle() }
+                }
+                if session.control {
+                    tool(session.touch ? "hand.tap" : "hand.raised.slash", session.touch ? "Stop controlling the computer" : "Control the computer", on: session.touch) { session.touch.toggle() }
+                }
+                tool("xmark", "Disconnect", on: true) { session.leave() }.foregroundStyle(Calm.stop)
+            }
+            .padding(4)
+            .background(Glass(shape: .capsule))
+            if details {
+                VStack(spacing: 4) {
+                    Text("Connected to \(session.host)").font(.subheadline.weight(.semibold))
+                    Text(session.slow ? (session.address?.isCable == true ? "Slow connection. Try another cable." : "Slow Wi-Fi. Move closer to the router, or use a USB cable.") : (session.address?.isCable == true ? "By USB. Working smoothly." : "Over Wi-Fi. Working smoothly."))
+                        .font(.footnote).foregroundStyle(Calm.slate)
+                }
+                .multilineTextAlignment(.center)
+                .padding(16)
+                .frame(maxWidth: 300)
+                .background(Glass(shape: .rect(cornerRadius: 20)))
+            }
+        }
+        .foregroundStyle(Calm.text)
+        .buttonStyle(.plain)
+        .environment(\.colorScheme, .dark)
+    }
+
+    private func tool(_ icon: String, _ label: String, on: Bool, action: @escaping () -> Void) -> some View {
+        Button {
+            action()
+            asked += 1
+        } label: {
+            Image(systemName: icon).font(.system(size: 18, weight: .medium)).frame(width: 48, height: 48).contentShape(.rect)
+        }
+        .opacity(on ? 1 : 0.6)
+        .accessibilityLabel(label)
     }
 }
 
-struct Figures: View {
-    let stats: Telemetry
-    let cable: Bool
-
-    private var text: String {
-        [
-            cable ? "USB" : "WIFI",
-            stats.fps.map { "\(Int($0.rounded())) fps" },
-            stats.rtt_ms.map { String(format: "%.1f ms", $0) },
-            stats.kbps.map { String(format: "%.1f Mbit/s", $0 / 1000) },
-            stats.dropped.map { "\($0) dropped" },
-        ].compactMap { $0 }.joined(separator: "  ")
-    }
-
+private struct Glass<S: InsettableShape>: View {
+    let shape: S
     var body: some View {
-        Text(text).font(.caption.monospaced()).foregroundStyle(.white)
-            .padding(.horizontal, 10).padding(.vertical, 5)
-            .background(.black.opacity(0.6), in: .capsule)
+        shape.fill(.ultraThinMaterial).overlay(shape.fill(Calm.backdrop.opacity(0.6))).overlay(shape.strokeBorder(Calm.line))
     }
 }
 
 private struct Picture: UIViewRepresentable {
-    let track: RTCVideoTrack
+    let track: RTCVideoTrack?
     let session: Session
+    let passes: Bool
     let showBar: () -> Void
 
     func makeUIView(context _: Context) -> InputView {
@@ -77,6 +128,7 @@ private struct Picture: UIViewRepresentable {
     func updateUIView(_ v: InputView, context _: Context) {
         v.send = { [weak session] in session?.input($0) }
         v.showBar = showBar
+        v.passes = passes
         v.show(track)
     }
 
@@ -88,6 +140,8 @@ private struct Picture: UIViewRepresentable {
 final class InputView: UIView, RTCVideoViewDelegate {
     var send: ([String: Any]) -> Void = { _ in }
     var showBar: () -> Void = {}
+    /// Touches go to the computer; otherwise a tap shows the controls.
+    var passes = false
 
     private let picture = RTCMTLVideoView()
     private var track: RTCVideoTrack?
@@ -171,6 +225,10 @@ final class InputView: UIView, RTCVideoViewDelegate {
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         becomeFirstResponder()
+        guard passes else {
+            showBar()
+            return
+        }
         for t in touches {
             ids[t] = nextId
             pointer(t, "d", nextId, event)
@@ -202,7 +260,7 @@ final class InputView: UIView, RTCVideoViewDelegate {
     @objc private func hover(_ g: UIHoverGestureRecognizer) {
         guard g.state == .began || g.state == .changed else { return }
         let p = g.location(in: self)
-        if p.y < 8 { showBar() }
+        if p.y < 10 || !passes { showBar() }
         let (spot, _) = Self.spot(p, in: bounds, picture: size)
         send(["k": "p", "e": "m", "id": 0, "pt": "m", "x": spot.x, "y": spot.y, "pr": 0, "tx": 0, "ty": 0, "b": 0])
     }

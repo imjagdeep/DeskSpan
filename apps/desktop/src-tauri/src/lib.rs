@@ -6,6 +6,7 @@
 mod account;
 mod adb;
 mod audio;
+mod beacon;
 mod desklab;
 mod devices;
 mod discover;
@@ -16,6 +17,7 @@ mod log;
 mod media;
 mod nearby;
 mod peer;
+mod permissions;
 mod quality;
 #[cfg(target_os = "macos")]
 mod scaudio;
@@ -31,6 +33,10 @@ mod tray;
 #[cfg(target_os = "macos")]
 mod vdisplay;
 mod video;
+#[cfg(target_os = "macos")]
+mod vtenc;
+#[cfg(windows)]
+mod wgcap;
 #[cfg(windows)]
 mod winvdd;
 
@@ -91,7 +97,7 @@ fn app_info(app: AppHandle) -> AppInfo {
     AppInfo {
         version: app.package_info().version.to_string(),
         platform: std::env::consts::OS,
-        host_name: gethostname::gethostname().to_string_lossy().into_owned(),
+        host_name: discover::display_name(),
     }
 }
 
@@ -114,8 +120,13 @@ async fn save_settings(
     // The app decides these, not the page.
     next.autostart_applied = before.autostart_applied;
     next.easy_applied = before.easy_applied;
+    next.smooth_applied = before.smooth_applied;
     next.save(&state.data_dir)?;
     *state.settings() = next.clone();
+    hub.set_sound(next.sound);
+    if next.extend != before.extend {
+        hub.set_mode(next.extend)?;
+    }
     let moved = next.port != before.port || next.listen_everywhere != before.listen_everywhere;
     if moved && hub.status().running {
         hub.stop();
@@ -170,7 +181,6 @@ async fn open_viewer(
     name: String,
     address: String,
 ) -> CmdResult<()> {
-    use tauri::{WebviewUrl, WebviewWindowBuilder};
     let port = state.settings().port;
     let address = discover::normalize_address(&address, port)?;
     if !discover::is_local_address(&address) {
@@ -193,16 +203,27 @@ async fn open_viewer(
     .await;
     if !matches!(reach, Ok(Ok(_))) {
         return Err(format!(
-            "{shown} isn't sharing right now: open DeskSpan on it and press Start sharing, then try again"
+            "{shown} isn't sharing right now: open DeskSpan on it and turn on sharing, then try again"
         ));
     }
+    show_viewer(&app, shown, &address, None)
+}
+
+/// The page's title while its picture wants the whole screen (receiver/src/main.ts).
+const FULL_SCREEN_TITLE: &str = "DeskSpan (full screen)";
+
+/// Its screen page in a window; `token` when it invited this computer.
+fn show_viewer(app: &AppHandle, shown: &str, address: &str, token: Option<&str>) -> CmdResult<()> {
+    use tauri::{WebviewUrl, WebviewWindowBuilder};
     // The name the other computer shows in its Allow question.
     let me = discover::display_name();
-    let url = tauri::Url::parse_with_params(
+    let mut url = tauri::Url::parse_with_params(
         &format!("http://{address}/"),
-        &[("viewer", "1"), ("name", me.as_str())],
+        // full=1: this window goes full screen when the page asks (below).
+        &[("viewer", "1"), ("full", "1"), ("name", me.as_str())],
     )
     .map_err(|e| format!("cannot open {address}: {e}"))?;
+    url.set_fragment(token.map(|t| format!("t={t}")).as_deref());
     let label = format!(
         "viewer-{}",
         address
@@ -211,17 +232,37 @@ async fn open_viewer(
             .collect::<String>()
     );
     if let Some(w) = app.get_webview_window(&label) {
+        if token.is_some() {
+            w.navigate(url).map_err(|e| e.to_string())?;
+            // The same page with another token doesn't load by itself.
+            w.reload().map_err(|e| e.to_string())?;
+        }
         let _ = w.unminimize();
         let _ = w.show();
         return w.set_focus().map_err(|e| e.to_string());
     }
-    WebviewWindowBuilder::new(&app, &label, WebviewUrl::External(url))
+    let window = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(url))
         .title(format!("{shown} — DeskSpan"))
         .inner_size(1280.0, 800.0)
         .min_inner_size(480.0, 320.0)
         .center()
+        // The page belongs to the other computer, so it can't use our
+        // commands. Its title says whether the picture wants the whole screen
+        // (a web page's own full screen only fills the window on Windows).
+        .on_document_title_changed(|w, title| {
+            if let Err(e) = w.set_fullscreen(title == FULL_SCREEN_TITLE) {
+                tracing::warn!("full screen: {e}");
+            }
+        })
         .build()
         .map_err(|e| format!("cannot open the window: {e}"))?;
+    let view = window.clone();
+    window.on_window_event(move |e| {
+        // Left another way (the green button on a Mac): the page's button follows.
+        if let (tauri::WindowEvent::Resized(_), Ok(full)) = (e, view.is_fullscreen()) {
+            let _ = view.eval(format!("window.deskspanFull?.({full})"));
+        }
+    });
     Ok(())
 }
 
@@ -244,7 +285,7 @@ async fn cable_report() -> CmdResult<deskspan_transport::cable::Report> {
         .map_err(|e| format!("cannot look at the USB ports: {e}"))?
 }
 
-/// The newest log lines, for the Session Inspector.
+/// The newest log lines, for Connection details.
 #[tauri::command]
 fn recent_log() -> Vec<String> {
     log::recent()
@@ -254,6 +295,29 @@ fn recent_log() -> Vec<String> {
 #[tauri::command]
 fn session_show(hub: State<'_, Arc<Hub>>, session: u64, extend: bool) -> CmdResult<()> {
     hub.show_on(session, extend)
+}
+
+/// The picture isn't coming: try again from the start.
+#[tauri::command]
+fn session_restart(hub: State<'_, Arc<Hub>>, session: u64) -> CmdResult<()> {
+    hub.restart_picture(session)
+}
+
+/// Another computer asks this one to be its screen.
+#[tauri::command]
+fn screen_invite(beacon: State<'_, beacon::Beacon>) -> Option<beacon::Invited> {
+    beacon.invited()
+}
+
+#[tauri::command]
+fn answer_invite(beacon: State<'_, beacon::Beacon>, id: u64, yes: bool) {
+    beacon.answer(id, yes);
+}
+
+/// What macOS lets DeskSpan do (always yes elsewhere).
+#[tauri::command]
+fn permissions() -> permissions::Permissions {
+    permissions::look()
 }
 
 #[tauri::command]
@@ -404,7 +468,21 @@ fn device_rename(hub: State<'_, Arc<Hub>>, id: String, name: String) -> CmdResul
 
 /// Only these pages can be opened from the app.
 #[tauri::command]
-fn open_link(app: AppHandle, id: String) -> CmdResult<()> {
+fn open_link(app: AppHandle, hub: State<'_, Arc<Hub>>, id: String) -> CmdResult<()> {
+    // The page other devices open, to see it here.
+    if id == "page" {
+        let url = hub.status().urls.into_iter().next();
+        return app
+            .opener()
+            .open_url(url.ok_or("start sharing first")?, None::<&str>)
+            .map_err(|e| e.to_string());
+    }
+    #[cfg(target_os = "macos")]
+    match id.as_str() {
+        "screen-permission" => permissions::list_in_settings(false),
+        "control-permission" => permissions::list_in_settings(true),
+        _ => {}
+    }
     let url = match id.as_str() {
         "site" => "https://getdesklab.com/",
         "repo" => "https://github.com/imjagdeep/DeskSpan",
@@ -426,6 +504,9 @@ fn open_link(app: AppHandle, id: String) -> CmdResult<()> {
         // macOS: System Settings › Privacy & Security › Screen Recording.
         "screen-permission" => {
             "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
+        }
+        "control-permission" => {
+            "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
         }
         _ => return Err(format!("unknown link {id}")),
     };
@@ -578,9 +659,15 @@ pub fn run() {
                 settings.easy_applied = true;
                 settings.start_on_launch = true;
             }
+            if !settings.smooth_applied {
+                settings.smooth();
+            }
             if let Err(e) = settings.save(&data_dir) {
                 tracing::warn!("{e}");
             }
+            // Left on by a crash, or switched on by Windows: nobody is there yet.
+            #[cfg(windows)]
+            winvdd::remove();
             let start_now = settings.start_on_launch;
             let usb_cable = settings.usb_cable;
             let hub = Hub::new(app.handle().clone(), &data_dir);
@@ -607,6 +694,7 @@ pub fn run() {
                 settings: Mutex::new(settings),
             });
             app.manage(account::Account::new("deskspan")?);
+            beacon::start(app.handle().clone());
             tray::build(app.handle())?;
             // Monitors plugged in later: ask whether to extend or duplicate.
             screens::watch(app.handle().clone());
@@ -646,6 +734,10 @@ pub fn run() {
             recent_log,
             session_show,
             session_disconnect,
+            session_restart,
+            screen_invite,
+            answer_invite,
+            permissions,
             new_pairing,
             usb_setup,
             extend_driver_status,
