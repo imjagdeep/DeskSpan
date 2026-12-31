@@ -10,7 +10,7 @@ Colours, corners and shadows come from `theme.css`, the same file as in every De
 | Transport tag | mono, 6 px corners | `USB-TUNNEL` lime. `WIFI-5GHZ`, `WIFI-6GHZ`, `LAN` outlined. `WIFI-2.4GHZ` orange: it is the likely cause of stutter |
 | Status dot | `green` live, `orange` waiting, `text-3` off | Never colour alone: the state is always written next to it |
 | Figures | monospace | Units always shown; `—` when unknown, never 0 |
-| Latency | `green` up to 20 ms, plain up to 50, `orange` above | Round trip, not a promise of what you see |
+| Latency | `green` under 20 ms, plain under 60, `orange` above | Round trip, not a promise of what you see |
 | Cable warning | `orange-soft` with what to do | Says what was seen, then one step. No warning without advice |
 | Log | mono on `well` | Newest first |
 | Button | capsule; `accent` filled for the one main action | 44 pt (iOS) and 48 dp (Android) at least |

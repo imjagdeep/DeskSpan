@@ -20,7 +20,7 @@ After changing `packages/ui/theme.css` run `npm run tokens`; CI checks that it w
 
 | To build | You need |
 |---|---|
-| Everything on the desktop | Node 22+, Rust stable (1.85+), CMake 3.16+ (the Opus sound library is built from source) |
+| Everything on the desktop | Node 22+, current stable Rust, CMake 3.16+ (the Opus sound library is built from source) |
 | Windows | Windows 10 21H2+ x64, Visual Studio 2022 Build Tools with "Desktop development with C++", WebView2 (part of Windows 11) |
 | macOS | macOS 14+, Xcode 16+ (full Xcode for iOS, command line tools for the desktop app only); for one app for both chips: `rustup target add aarch64-apple-darwin x86_64-apple-darwin` |
 | Linux | Ubuntu 24.04 or similar, `bash .github/linux-deps.sh` |
