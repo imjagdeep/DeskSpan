@@ -3,28 +3,30 @@
 //! One screenshot per frame (sck.rs) took 60–100 ms each on a Retina
 //! display, so the picture lagged at about 10 frames a second. An SCStream
 //! pushes frames itself (only when something changed), already scaled and
-//! already in NV12, which is one cheap repack away from the encoder's I420.
-//! Frames arrive on our own dispatch queue and go to the encoder thread
-//! through a short channel; when the encoder is busy, older frames are
-//! dropped rather than queued (fresh beats complete).
+//! already in NV12: the Mac's video chip takes them as they are (vtenc.rs),
+//! OpenH264 after one cheap repack to I420.
+//! Frames arrive on our own dispatch queue; only the newest one waits for the
+//! encoder thread, so a busy encoder never ends on an old picture.
 
 use block2::RcBlock;
 use dispatch2::{DispatchQueue, DispatchRetained};
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2::{define_class, msg_send, AllocAnyThread, DefinedClass};
+use objc2_core_foundation::CFRetained;
 use objc2_core_media::{CMSampleBuffer, CMTime};
 use objc2_core_video::{
-    CVPixelBufferGetBaseAddressOfPlane, CVPixelBufferGetBytesPerRowOfPlane, CVPixelBufferGetHeight,
-    CVPixelBufferGetWidth, CVPixelBufferLockBaseAddress, CVPixelBufferLockFlags,
-    CVPixelBufferUnlockBaseAddress,
+    CVPixelBuffer, CVPixelBufferGetBaseAddressOfPlane, CVPixelBufferGetBytesPerRowOfPlane,
+    CVPixelBufferGetHeight, CVPixelBufferGetWidth, CVPixelBufferLockBaseAddress,
+    CVPixelBufferLockFlags, CVPixelBufferUnlockBaseAddress,
 };
 use objc2_foundation::{NSArray, NSError, NSObject, NSObjectProtocol};
 use objc2_screen_capture_kit::{
     SCContentFilter, SCStream, SCStreamConfiguration, SCStreamOutput, SCStreamOutputType,
 };
-use std::sync::mpsc::{self, Receiver, SyncSender};
-use std::time::Duration;
+use std::sync::mpsc;
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 /// '420v': NV12, video range — what H.264 encoders eat.
 const NV12: u32 = 0x3432_3076;
@@ -36,8 +38,28 @@ pub struct Yuv {
     pub h: u32,
 }
 
+/// One picture as macOS made it (NV12), even width and height.
+pub struct Picture {
+    pub buffer: CFRetained<CVPixelBuffer>,
+    pub w: u32,
+    pub h: u32,
+    /// When it was captured.
+    pub at: Instant,
+}
+
+// SAFETY: a pixel buffer may be used from any thread, and nobody writes to
+// one after ScreenCaptureKit hands it over.
+unsafe impl Send for Picture {}
+
+/// The newest picture, until the encoder takes it.
+#[derive(Default)]
+struct Slot {
+    picture: Mutex<Option<Picture>>,
+    came: Condvar,
+}
+
 struct Ivars {
-    tx: SyncSender<Yuv>,
+    slot: Arc<Slot>,
 }
 
 define_class!(
@@ -60,17 +82,18 @@ define_class!(
                 return;
             }
             // Idle/blank status frames carry no picture.
-            if let Some(frame) = unsafe { to_i420(sample) } {
-                // Full: the encoder is busy, this frame is skipped.
-                let _ = self.ivars().tx.try_send(frame);
+            if let Some(p) = unsafe { picture(sample) } {
+                let slot = &self.ivars().slot;
+                *slot.picture.lock().unwrap_or_else(PoisonError::into_inner) = Some(p);
+                slot.came.notify_one();
             }
         }
     }
 );
 
 impl FrameSink {
-    fn new(tx: SyncSender<Yuv>) -> Retained<Self> {
-        let this = Self::alloc().set_ivars(Ivars { tx });
+    fn new(slot: Arc<Slot>) -> Retained<Self> {
+        let this = Self::alloc().set_ivars(Ivars { slot });
         unsafe { msg_send![super(this), init] }
     }
 }
@@ -81,7 +104,7 @@ pub struct Capture {
     config: Retained<SCStreamConfiguration>,
     _sink: Retained<FrameSink>,
     _queue: DispatchRetained<DispatchQueue>,
-    rx: Receiver<Yuv>,
+    slot: Arc<Slot>,
 }
 
 impl Capture {
@@ -104,9 +127,8 @@ impl Capture {
             config.setMinimumFrameInterval(CMTime::new(1, fps.max(1) as i32));
             config.setQueueDepth(5);
         }
-        // Two waiting frames at most: a busy encoder gets the newest.
-        let (tx, rx) = mpsc::sync_channel(2);
-        let sink = FrameSink::new(tx);
+        let slot = Arc::new(Slot::default());
+        let sink = FrameSink::new(slot.clone());
         let queue = DispatchQueue::new("app.deskspan.capture", None);
         let stream = unsafe {
             SCStream::initWithFilter_configuration_delegate(
@@ -131,18 +153,23 @@ impl Capture {
             config,
             _sink: sink,
             _queue: queue,
-            rx,
+            slot,
         })
     }
 
     /// The next new frame, or None if the screen didn't change in `wait`.
-    pub fn next(&self, wait: Duration) -> Option<Yuv> {
-        let mut frame = self.rx.recv_timeout(wait).ok()?;
-        // Skip to the newest if more piled up.
-        while let Ok(newer) = self.rx.try_recv() {
-            frame = newer;
-        }
-        Some(frame)
+    pub fn next(&self, wait: Duration) -> Option<Picture> {
+        let waiting = self
+            .slot
+            .picture
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let (mut found, _) = self
+            .slot
+            .came
+            .wait_timeout_while(waiting, wait, |p| p.is_none())
+            .unwrap_or_else(PoisonError::into_inner);
+        found.take()
     }
 
     /// The display changed size: stream it at the new size.
@@ -184,43 +211,57 @@ pub(crate) fn wait_for(
         .map_err(|_| "no answer from macOS".to_string())?
 }
 
-/// NV12 sample → I420 copy (even size). None for status-only samples.
-unsafe fn to_i420(sample: &CMSampleBuffer) -> Option<Yuv> {
+/// None for status-only samples.
+unsafe fn picture(sample: &CMSampleBuffer) -> Option<Picture> {
     let buffer = sample.image_buffer()?;
-    let pb = &*buffer;
-    if CVPixelBufferLockBaseAddress(pb, CVPixelBufferLockFlags::ReadOnly) != 0 {
-        return None;
-    }
-    let w = CVPixelBufferGetWidth(pb) & !1;
-    let h = CVPixelBufferGetHeight(pb) & !1;
-    let y_src = CVPixelBufferGetBaseAddressOfPlane(pb, 0) as *const u8;
-    let uv_src = CVPixelBufferGetBaseAddressOfPlane(pb, 1) as *const u8;
-    let y_stride = CVPixelBufferGetBytesPerRowOfPlane(pb, 0);
-    let uv_stride = CVPixelBufferGetBytesPerRowOfPlane(pb, 1);
-    let frame = if w == 0 || h == 0 || y_src.is_null() || uv_src.is_null() {
-        None
-    } else {
-        let mut data = vec![0u8; w * h * 3 / 2];
-        let (y_plane, uv) = data.split_at_mut(w * h);
-        let (u_plane, v_plane) = uv.split_at_mut(w * h / 4);
-        for row in 0..h {
-            let src = std::slice::from_raw_parts(y_src.add(row * y_stride), w);
-            y_plane[row * w..(row + 1) * w].copy_from_slice(src);
+    let w = CVPixelBufferGetWidth(&buffer) & !1;
+    let h = CVPixelBufferGetHeight(&buffer) & !1;
+    (w > 0 && h > 0).then(|| Picture {
+        buffer,
+        w: w as u32,
+        h: h as u32,
+        at: Instant::now(),
+    })
+}
+
+/// NV12 → I420 copy, for OpenH264.
+pub fn to_i420(p: &Picture) -> Option<Yuv> {
+    let pb = &*p.buffer;
+    // SAFETY: the planes are only read, and only while the buffer is locked.
+    unsafe {
+        if CVPixelBufferLockBaseAddress(pb, CVPixelBufferLockFlags::ReadOnly) != 0 {
+            return None;
         }
-        let cw = w / 2;
-        for row in 0..h / 2 {
-            let src = std::slice::from_raw_parts(uv_src.add(row * uv_stride), w);
-            for (i, pair) in src.as_chunks::<2>().0.iter().enumerate() {
-                u_plane[row * cw + i] = pair[0];
-                v_plane[row * cw + i] = pair[1];
+        let (w, h) = (p.w as usize, p.h as usize);
+        let y_src = CVPixelBufferGetBaseAddressOfPlane(pb, 0) as *const u8;
+        let uv_src = CVPixelBufferGetBaseAddressOfPlane(pb, 1) as *const u8;
+        let y_stride = CVPixelBufferGetBytesPerRowOfPlane(pb, 0);
+        let uv_stride = CVPixelBufferGetBytesPerRowOfPlane(pb, 1);
+        let frame = if y_src.is_null() || uv_src.is_null() {
+            None
+        } else {
+            let mut data = vec![0u8; w * h * 3 / 2];
+            let (y_plane, uv) = data.split_at_mut(w * h);
+            let (u_plane, v_plane) = uv.split_at_mut(w * h / 4);
+            for row in 0..h {
+                let src = std::slice::from_raw_parts(y_src.add(row * y_stride), w);
+                y_plane[row * w..(row + 1) * w].copy_from_slice(src);
             }
-        }
-        Some(Yuv {
-            data,
-            w: w as u32,
-            h: h as u32,
-        })
-    };
-    CVPixelBufferUnlockBaseAddress(pb, CVPixelBufferLockFlags::ReadOnly);
-    frame
+            let cw = w / 2;
+            for row in 0..h / 2 {
+                let src = std::slice::from_raw_parts(uv_src.add(row * uv_stride), w);
+                for (i, pair) in src.as_chunks::<2>().0.iter().enumerate() {
+                    u_plane[row * cw + i] = pair[0];
+                    v_plane[row * cw + i] = pair[1];
+                }
+            }
+            Some(Yuv {
+                data,
+                w: w as u32,
+                h: h as u32,
+            })
+        };
+        CVPixelBufferUnlockBaseAddress(pb, CVPixelBufferLockFlags::ReadOnly);
+        frame
+    }
 }

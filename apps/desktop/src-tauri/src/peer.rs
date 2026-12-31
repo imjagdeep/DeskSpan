@@ -16,6 +16,7 @@ use str0m::change::SdpAnswer;
 use str0m::format::Codec;
 use str0m::media::{Direction, Frequency, MediaKind, MediaTime, Mid, Pt};
 use str0m::net::{Protocol, Receive, TcpType};
+use str0m::rtp::Extension;
 use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, UdpSocket};
@@ -89,6 +90,7 @@ pub async fn run(
         .enable_h264(true)
         .enable_opus(true, false)
         .set_ice_lite(true)
+        .set_extension(5, Extension::PlayoutDelay)
         .build(Instant::now());
     for s in &sockets {
         match s.local_addr().map(|a| Candidate::host(a, "udp")) {
@@ -333,6 +335,12 @@ pub async fn run(
                 Ok(frame) => {
                     if let (Some(pt), Some(w)) = (pt, rtc.writer(mid)) {
                         let t = MediaTime::new(frame.rtp, Frequency::NINETY_KHZ);
+                        // Shown as it comes; over Wi-Fi the device may even
+                        // out a few hundredths of a second.
+                        let w = w.playout_delay(
+                            MediaTime::from_hundredths(0),
+                            MediaTime::from_hundredths(if usb { 0 } else { 5 }),
+                        );
                         if let Err(e) = w.write(pt, frame.at, t, frame.data.clone()) {
                             tracing::debug!("write frame: {e}");
                         }

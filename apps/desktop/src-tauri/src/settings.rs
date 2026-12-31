@@ -22,6 +22,8 @@ pub struct Settings {
     /// Set once "share when DeskSpan starts" was turned on, so phones and
     /// tablets find this computer without a click here first.
     pub easy_applied: bool,
+    /// Set once the old standard picture (30 fps) became the new one.
+    pub smooth_applied: bool,
     /// Android phones by USB cable (adb) were set up.
     pub usb_cable: bool,
     /// Send the computer's sound to the devices (Windows, macOS).
@@ -42,6 +44,7 @@ impl Default for Settings {
             start_on_launch: false,
             autostart_applied: false,
             easy_applied: false,
+            smooth_applied: false,
             usb_cable: false,
             sound: true,
             extend: true,
@@ -78,6 +81,19 @@ impl Settings {
             .map_err(|e| format!("cannot save settings: {e}"))
     }
 
+    /// Once: whoever still has the old standard picture gets today's (a Mac now
+    /// manages 60 fps). A choice of their own stays.
+    pub fn smooth(&mut self) {
+        self.smooth_applied = true;
+        let old = Quality {
+            fps: 30,
+            ..Quality::default()
+        };
+        if self.picture == old {
+            self.picture = Quality::default();
+        }
+    }
+
     /// Ports below 1024 need admin rights on Linux/macOS.
     pub fn clamp(mut self) -> Settings {
         if self.port < 1024 {
@@ -108,6 +124,26 @@ mod tests {
         let old = Settings::load(dir.path());
         assert_eq!(old.port, 48000);
         assert!(!old.start_on_launch);
+    }
+
+    #[test]
+    fn only_the_old_standard_picture_gets_smoother() {
+        let with = |picture| {
+            let mut s = Settings {
+                picture,
+                ..Settings::default()
+            };
+            s.smooth();
+            assert!(s.smooth_applied);
+            s.picture
+        };
+        let old = Quality {
+            fps: 30,
+            ..Quality::default()
+        };
+        assert_eq!(with(old), Quality::default());
+        let own = Quality { saver: true, ..old };
+        assert_eq!(with(own), own);
     }
 
     #[test]

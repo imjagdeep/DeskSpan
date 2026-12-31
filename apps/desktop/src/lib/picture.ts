@@ -16,7 +16,7 @@ export type PresetId = "default" | "sharp" | "balanced" | "smooth" | "smoothest"
 
 /** What the Devices page offers; "default" follows Settings. */
 export const PRESETS: { id: PresetId; label: string; picture: Picture | null }[] = [
-  { id: "default", label: "Picture: same as Settings", picture: null },
+  { id: "default", label: "Same as Settings", picture: null },
   { id: "sharp", label: "Sharpest text", picture: { size: "full", fps: 30, saver: false } },
   { id: "balanced", label: "Balanced", picture: DEFAULT_PICTURE },
   { id: "smooth", label: "Smooth · 60 fps", picture: { size: "balanced", fps: 60, saver: false } },

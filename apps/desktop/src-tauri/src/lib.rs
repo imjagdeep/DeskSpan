@@ -33,6 +33,8 @@ mod tray;
 #[cfg(target_os = "macos")]
 mod vdisplay;
 mod video;
+#[cfg(target_os = "macos")]
+mod vtenc;
 #[cfg(windows)]
 mod winvdd;
 
@@ -116,6 +118,7 @@ async fn save_settings(
     // The app decides these, not the page.
     next.autostart_applied = before.autostart_applied;
     next.easy_applied = before.easy_applied;
+    next.smooth_applied = before.smooth_applied;
     next.save(&state.data_dir)?;
     *state.settings() = next.clone();
     hub.set_sound(next.sound);
@@ -634,6 +637,9 @@ pub fn run() {
             if !settings.easy_applied {
                 settings.easy_applied = true;
                 settings.start_on_launch = true;
+            }
+            if !settings.smooth_applied {
+                settings.smooth();
             }
             if let Err(e) = settings.save(&data_dir) {
                 tracing::warn!("{e}");
