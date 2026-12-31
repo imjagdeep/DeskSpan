@@ -16,8 +16,9 @@
   "toScreen": {
     "need-code": { "t": "need-code" },
     "wrong-code": { "t": "wrong-code", "left": 3 },
-    "wait": { "t": "wait" },
+    "wait": { "t": "wait", "host": "Studio Mac" },
     "denied": { "t": "denied" },
+    "denied-late": { "t": "denied", "late": true },
     "welcome-new": { "t": "welcome", "id": "a1b2c3d4", "key": "0f1e2d3c", "host": "Studio Mac", "control": true },
     "welcome-back": { "t": "welcome", "id": "a1b2c3d4", "host": "Studio Mac", "control": false },
     "offer": { "t": "offer", "sdp": "v=0\r\n" },

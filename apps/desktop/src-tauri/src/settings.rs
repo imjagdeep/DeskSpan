@@ -26,6 +26,10 @@ pub struct Settings {
     pub usb_cable: bool,
     /// Send the computer's sound to the devices (Windows, macOS).
     pub sound: bool,
+    /// Devices become an extra display; off: they show a copy.
+    pub extend: bool,
+    /// Newly allowed devices may use touch, pen, mouse and keys here.
+    pub control: bool,
     /// The picture for the main screen and for devices without their own.
     pub picture: Quality,
 }
@@ -40,6 +44,8 @@ impl Default for Settings {
             easy_applied: false,
             usb_cable: false,
             sound: true,
+            extend: true,
+            control: false,
             picture: Quality::default(),
         }
     }

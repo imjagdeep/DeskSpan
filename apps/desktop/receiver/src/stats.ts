@@ -59,14 +59,10 @@ export function summarize(stats: Iterable<Stat>, prev: Stat | null): { summary: 
   };
 }
 
-export function label(s: Summary): string {
-  const parts: string[] = [];
-  if (s.fps !== null) parts.push(`${s.fps} fps`);
-  if (s.delay !== null) parts.push(`${s.delay} ms`);
-  return parts.join(" · ");
-}
+/** Behind enough to notice, for the dot in the controls. */
+export const lagging = (t: Telemetry) => (t.rtt_ms ?? 0) > 80 || (t.delay_ms ?? 0) > 150;
 
-/** The figures for the computer's Session Inspector; null before there is video. */
+/** The figures for the computer; null before there is video. */
 export function telemetry(stats: Iterable<Stat>, prev: Stat | null): Telemetry | null {
   const all = [...stats];
   const { summary, video } = summarize(all, prev);

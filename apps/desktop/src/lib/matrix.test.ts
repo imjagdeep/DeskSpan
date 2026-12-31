@@ -7,7 +7,7 @@ const { cableHint, cableSpeed, latencyTone, logFor, mbit, number, rows, shortLin
 const device = (id: string, last_seen: number): Device => ({ id, name: `Device ${id}`, added: 0, last_seen, control: true, extend: false, main: false, picture: null });
 const session = (n: number, device_id: string, since: number): SessionView => ({ session: n, device_id, name: device_id, address: "192.168.1.9", since, screen: null, screen_on: true, via_usb: false, link: "wifi-5", picture: null, stats: null });
 const hub = (over: Partial<HubStatus>): HubStatus => ({
-  running: true, port: 47800, urls: [], pair_url: null, code: null, qr_svg: null, expires_in: 0, sessions: [], requests: [], usb: { setup: "off", error: null, phones: [] }, apple: [], ...over,
+  running: true, port: 47800, problem: null, urls: [], pair_url: null, code: null, qr_svg: null, expires_in: 0, sessions: [], requests: [], usb: { setup: "off", error: null, phones: [] }, apple: [], ...over,
 });
 const cable = (over: Partial<Cable>): Cable => ({ id: "00008103001A2B3C", name: "iPad", data: "usb2", mbps: 480, advice: "", ...over });
 
@@ -32,7 +32,7 @@ describe("device matrix", () => {
     expect(cableSpeed(cable({ data: "charge-only", mbps: null }))).toBe("POWER ONLY");
     const apple = [{ serial: "00008103-001A2B3C", name: "iPad", state: "open-app" as const }];
     expect(cableHint(cable({}), hub({ apple }))).toBe("Open the DeskSpan app on it.");
-    expect(cableHint(cable({}), hub({ apple, running: false }))).toBe("Start sharing to use this cable.");
+    expect(cableHint(cable({}), hub({ apple, running: false }))).toBe("Turn on sharing to use this cable.");
     expect(cableHint(cable({ id: "x" }), hub({}))).toBeNull();
   });
 

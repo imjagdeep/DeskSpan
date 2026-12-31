@@ -23,13 +23,30 @@ final class LiveTests: XCTestCase {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         window.windowLevel = .alert
-        window.rootViewController = UIHostingController(rootView: ScreenPage(video: try XCTUnwrap(session.video)).environmentObject(session))
+        window.rootViewController = UIHostingController(rootView: Whole().environmentObject(session))
         window.makeKeyAndVisible()
         // Figures come once a second; the second set has a bitrate.
         try await until("moving pictures") { (session.stats.fps ?? 0) > 5 && session.stats.kbps != nil }
         try await Task.sleep(for: .seconds(6))
         print("LIVE", session.stats)
         XCTAssertGreaterThan(session.stats.width ?? 0, 0)
+
+        // The other end goes away for a moment (only a stand-in does that).
+        guard ProcessInfo.processInfo.environment["DESKSPAN_DROPS"] != nil else { return }
+        try await until("the drop") { session.phase == .lost }
+        try await Task.sleep(for: .seconds(3))
+        try await until("the picture again") { session.phase == .live }
+        try await until("moving pictures again") { (session.stats.fps ?? 0) > 5 }
+    }
+
+    private struct Whole: View {
+        @EnvironmentObject var session: Session
+        var body: some View {
+            ZStack {
+                if session.video != nil || session.phase == .lost { ScreenPage(video: session.video) }
+                if session.phase != .live { StatusPage() }
+            }
+        }
     }
 
     @MainActor private func until(_ what: String, _ ready: () -> Bool) async throws {

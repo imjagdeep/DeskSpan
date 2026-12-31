@@ -31,6 +31,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
@@ -46,6 +47,11 @@ const MAX_WRONG: u32 = 5;
 const ASK_TIMEOUT: Duration = Duration::from_secs(120);
 /// How often to look for a new network or cable while sharing.
 const ADDRESS_CHECK: Duration = Duration::from_secs(3);
+/// How often to check that a device is still there.
+const PING_EVERY: Duration = Duration::from_secs(5);
+/// No sign of life for this long (not even an answer to a ping): it has gone.
+const SILENCE: Duration = Duration::from_secs(20);
+
 /// The largest single file a phone may send (8 GiB).
 const MAX_UPLOAD: u64 = 8 << 30;
 
@@ -96,7 +102,17 @@ struct Request {
     address: String,
     /// Another computer (Connect), not a phone or tablet.
     computer: bool,
+    link: Link,
     answer: oneshot::Sender<Decision>,
+}
+
+/// How a question to the user ended.
+enum Answer {
+    Decided(Decision),
+    /// Nobody answered in time.
+    Late,
+    /// Sharing was turned off meanwhile.
+    Off,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -122,11 +138,24 @@ struct Session {
     tx: mpsc::UnboundedSender<String>,
 }
 
+/// Why sharing couldn't start, for the window: what to offer next.
+#[derive(Debug, Clone, Serialize)]
+pub struct Problem {
+    /// "port-busy" or "other"
+    pub kind: &'static str,
+    pub text: String,
+}
+
+/// An address the server is on, and how to stop it there.
+type Listener = (IpAddr, oneshot::Sender<()>);
+
 struct Running {
     port: u16,
     everywhere: bool,
+    /// The addresses for the window and the QR code, best first.
+    order: Vec<IpAddr>,
     /// One server per address; a cable plugged in later adds one.
-    listeners: Vec<(IpAddr, oneshot::Sender<()>)>,
+    listeners: Vec<Listener>,
     /// Which start this is, so an old address watcher stops itself.
     generation: u64,
 }
@@ -134,6 +163,16 @@ struct Running {
 impl Running {
     fn addresses(&self) -> Vec<IpAddr> {
         self.listeners.iter().map(|(ip, _)| *ip).collect()
+    }
+
+    /// Where another device can reach this computer, best first.
+    fn reachable(&self) -> Vec<IpAddr> {
+        let open = self.addresses();
+        self.order
+            .iter()
+            .copied()
+            .filter(|ip| !ip.is_loopback() && open.contains(ip))
+            .collect()
     }
 }
 
@@ -162,10 +201,16 @@ struct Inner {
     generation: u64,
     /// Where signalling from receivers goes (the media engine), if listening.
     signals: Option<mpsc::UnboundedSender<MediaEvent>>,
+    /// Why the last start failed; gone once sharing works.
+    problem: Option<Problem>,
 }
 
 pub struct Hub {
     pub(crate) app: AppHandle,
+    /// One start at a time: a second one would find the port taken.
+    starting: tokio::sync::Mutex<()>,
+    /// The Sound switch, read once a second by every connection.
+    sound: AtomicBool,
     data_dir: std::path::PathBuf,
     inner: Mutex<Inner>,
     /// Android phones on a USB cable (adb.rs).
@@ -207,13 +252,17 @@ pub struct RequestView {
     pub name: String,
     pub address: String,
     pub computer: bool,
+    pub link: Link,
 }
 
 #[derive(Debug, Serialize)]
 pub struct Status {
     pub running: bool,
     pub port: u16,
-    /// One link per address the server listens on.
+    /// Why sharing couldn't start.
+    pub problem: Option<Problem>,
+    /// Links other devices can open, best first. Empty while sharing: this
+    /// computer is on no network (a USB cable still works).
     pub urls: Vec<String>,
     /// The first link with the one-time token (what the QR code holds).
     pub pair_url: Option<String>,
@@ -234,6 +283,8 @@ impl Hub {
     pub fn new(app: AppHandle, data_dir: &Path) -> Arc<Hub> {
         Arc::new(Hub {
             app,
+            starting: tokio::sync::Mutex::new(()),
+            sound: AtomicBool::new(crate::settings::Settings::load(data_dir).sound),
             data_dir: data_dir.to_path_buf(),
             usb: crate::adb::Usb::default(),
             apple: Usbmux::new(tauri::async_runtime::handle().inner().clone()),
@@ -247,6 +298,7 @@ impl Hub {
                 running: None,
                 generation: 0,
                 signals: None,
+                problem: None,
             }),
         })
     }
@@ -266,7 +318,7 @@ impl Hub {
     pub fn status(&self) -> Status {
         let mut g = self.lock();
         let (running, port, addresses) = match &g.running {
-            Some(r) => (true, r.port, r.addresses()),
+            Some(r) => (true, r.port, r.reachable()),
             None => (false, 0, Vec::new()),
         };
         // An old link and code are replaced as soon as anyone looks.
@@ -286,6 +338,7 @@ impl Hub {
         Status {
             running,
             port,
+            problem: g.problem.clone().filter(|_| !running),
             urls,
             code: pairing.map(|p| p.code.clone()),
             expires_in: pairing
@@ -320,6 +373,7 @@ impl Hub {
                     name: r.name.clone(),
                     address: r.address.clone(),
                     computer: r.computer,
+                    link: r.link,
                 })
                 .collect(),
         }
@@ -327,32 +381,29 @@ impl Hub {
 
     /// Start listening. Errors if no address could be opened.
     pub async fn start(self: &Arc<Self>, port: u16, everywhere: bool) -> Result<(), String> {
+        let _one = self.starting.lock().await;
         if self.lock().running.is_some() {
             return Ok(());
         }
-        let wanted = listen_addresses(everywhere)?;
-        let mut listeners = Vec::new();
-        let mut last_err = String::new();
-        for ip in wanted {
-            match self.listen_on(ip, port).await {
-                Ok(stop) => listeners.push((ip, stop)),
-                Err(e) => last_err = e,
+        let opened = match self.open(port, everywhere).await {
+            Ok(o) => o,
+            Err(p) => {
+                let text = p.text.clone();
+                self.lock().problem = Some(p);
+                self.changed();
+                return Err(text);
             }
-        }
-        if listeners.is_empty() {
-            return Err(if last_err.is_empty() {
-                "no network to share on: connect this computer to Wi-Fi or a cable network".into()
-            } else {
-                format!("cannot open port {port} ({last_err}); another app may be using it, choose another port in Settings")
-            });
-        }
+        };
+        let (order, listeners) = opened;
         let generation = {
             let mut g = self.lock();
             g.generation += 1;
             g.pairing = Some(Pairing::new()?);
+            g.problem = None;
             g.running = Some(Running {
                 port,
                 everywhere,
+                order,
                 listeners,
                 generation: g.generation,
             });
@@ -375,18 +426,57 @@ impl Hub {
         Ok(())
     }
 
+    /// Open the port on every address, or say what's in the way. Being open
+    /// only on this computer's own address counts as failing if it has others.
+    async fn open(
+        self: &Arc<Self>,
+        port: u16,
+        everywhere: bool,
+    ) -> Result<(Vec<IpAddr>, Vec<Listener>), Problem> {
+        let other = |text: String| Problem {
+            kind: "other",
+            text,
+        };
+        let wanted = listen_addresses(everywhere).map_err(other)?;
+        let mut last = None;
+        // A server that just stopped can hold the port for a moment.
+        for _ in 0..10 {
+            let mut open = Vec::new();
+            for ip in &wanted {
+                match self.listen_on(*ip, port).await {
+                    Ok(stop) => open.push((*ip, stop)),
+                    Err(e) => last = Some(e),
+                }
+            }
+            if !open.is_empty()
+                && (wanted.len() == 1 || open.iter().any(|(ip, _)| !ip.is_loopback()))
+            {
+                return Ok((wanted, open));
+            }
+            for (_, stop) in open {
+                let _ = stop.send(());
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        Err(match last {
+            Some(e) if e.kind() == std::io::ErrorKind::AddrInUse => Problem {
+                kind: "port-busy",
+                text: format!("Another app is using port {port}."),
+            },
+            Some(e) => other(format!("This computer didn't let DeskSpan share: {e}")),
+            None => other("This computer has no network to share on.".into()),
+        })
+    }
+
     /// Serve on one address; the sender stops it.
     async fn listen_on(
         self: &Arc<Self>,
         ip: IpAddr,
         port: u16,
-    ) -> Result<oneshot::Sender<()>, String> {
+    ) -> std::io::Result<oneshot::Sender<()>> {
         let listener = tokio::net::TcpListener::bind(SocketAddr::new(ip, port))
             .await
-            .map_err(|e| {
-                tracing::warn!("cannot listen on {ip}:{port}: {e}");
-                format!("{ip}:{port}: {e}")
-            })?;
+            .inspect_err(|e| tracing::warn!("cannot listen on {ip}:{port}: {e}"))?;
         let (tx, rx) = oneshot::channel::<()>();
         let router = Router::new()
             .route("/ws", get(ws_upgrade))
@@ -494,13 +584,19 @@ impl Hub {
             }
         }
         let gone: Vec<IpAddr> = have.into_iter().filter(|ip| !wanted.contains(ip)).collect();
-        if added.is_empty() && gone.is_empty() {
+        // Another network became the main one: the QR code follows it.
+        let moved = {
+            let g = self.lock();
+            g.running.as_ref().is_some_and(|r| r.order != wanted)
+        };
+        if added.is_empty() && gone.is_empty() && !moved {
             return true;
         }
         {
             let mut g = self.lock();
             match g.running.as_mut() {
                 Some(r) if r.generation == generation => {
+                    r.order = wanted;
                     r.listeners.extend(added);
                     let (keep, stop): (Vec<_>, Vec<_>) = r
                         .listeners
@@ -546,12 +642,9 @@ impl Hub {
                     id
                 })
                 .collect();
-            for r in g.requests.drain(..) {
-                let _ = r.answer.send(Decision {
-                    allow: false,
-                    control: false,
-                });
-            }
+            // Dropping the question tells the device sharing is off.
+            g.requests.clear();
+            g.problem = None;
             g.pairing = None;
             g.invites.clear();
             gone
@@ -684,6 +777,16 @@ impl Hub {
         Ok(())
     }
 
+    /// The picture isn't coming: start it again from scratch.
+    pub fn restart_picture(&self, session: u64) -> Result<(), String> {
+        if !self.lock().sessions.contains_key(&session) {
+            return Err("that device has already disconnected".into());
+        }
+        self.media(MediaEvent::Left { session });
+        self.start_picture(session);
+        Ok(())
+    }
+
     /// Start (or start again) a session's picture with its saved settings.
     fn start_picture(&self, session: u64) {
         let join = {
@@ -736,9 +839,24 @@ impl Hub {
         }
     }
 
-    /// Whether to send the computer's sound (read when a device connects).
+    /// Whether to send the computer's sound; also while connected.
     pub fn sound_on(&self) -> bool {
-        crate::settings::Settings::load(&self.data_dir).sound
+        self.sound.load(Ordering::Relaxed)
+    }
+
+    pub fn set_sound(&self, on: bool) {
+        self.sound.store(on, Ordering::Relaxed);
+    }
+
+    /// Extend or copy, for every device that isn't connected right now.
+    pub fn set_mode(&self, extend: bool) -> Result<(), String> {
+        {
+            let mut g = self.lock();
+            let here: Vec<String> = g.sessions.values().map(|s| s.device_id.clone()).collect();
+            g.devices.set_extend_all(extend, &here)?;
+        }
+        self.changed();
+        Ok(())
     }
 
     /// Takes effect at once, also on a connected device.
@@ -865,16 +983,13 @@ impl Hub {
     }
 
     /// Show "Allow <name>?" on the computer and wait for the answer.
-    async fn ask(&self, name: &str, address: &str, computer: bool) -> Decision {
+    async fn ask(&self, name: &str, address: &str, computer: bool, link: Link) -> Answer {
         let (tx, rx) = oneshot::channel();
         let id = match secret::random_hex(8) {
             Ok(id) => id,
             Err(e) => {
                 tracing::warn!("{e}");
-                return Decision {
-                    allow: false,
-                    control: false,
-                };
+                return Answer::Late;
             }
         };
         self.lock().requests.push(Request {
@@ -882,6 +997,7 @@ impl Hub {
             name: name.to_string(),
             address: address.to_string(),
             computer,
+            link,
             answer: tx,
         });
         self.changed();
@@ -889,16 +1005,12 @@ impl Hub {
         crate::notify(
             &self.app,
             "A device wants to connect",
-            &format!(
-                "{name} ({address}) asks to use this computer's screen. Open DeskSpan to allow it."
-            ),
+            &format!("{name} asks to use this computer's screen. Open DeskSpan to allow it."),
         );
         let decision = match tokio::time::timeout(ASK_TIMEOUT, rx).await {
-            Ok(Ok(d)) => d,
-            _ => Decision {
-                allow: false,
-                control: false,
-            },
+            Ok(Ok(d)) => Answer::Decided(d),
+            Ok(Err(_)) => Answer::Off,
+            Err(_) => Answer::Late,
         };
         // Timed out: take it off the list.
         let mut g = self.lock();
@@ -951,24 +1063,70 @@ pub fn is_private_lan(ip: Ipv4Addr) -> bool {
 fn listen_addresses(everywhere: bool) -> Result<Vec<IpAddr>, String> {
     let ifaces =
         if_addrs::get_if_addrs().map_err(|e| format!("cannot read the network setup: {e}"))?;
-    let mut lan: Vec<IpAddr> = ifaces
-        .iter()
+    let lan: Vec<(String, Ipv4Addr)> = ifaces
+        .into_iter()
         .filter_map(|i| match i.ip() {
             IpAddr::V4(v4) if !i.is_loopback() && (everywhere || is_private_lan(v4)) => {
-                Some(IpAddr::V4(v4))
+                Some((i.name, v4))
             }
             _ => None,
         })
         .collect();
-    // 192.168.x first: what most homes use, so it's the QR code's address.
-    lan.sort_by_key(|ip| match ip {
-        IpAddr::V4(v4) if v4.octets()[0] == 192 => 0,
-        IpAddr::V4(v4) if is_private_lan(*v4) => 1,
-        _ => 2,
+    let mut all = best_first(lan, usual_address());
+    all.push(IpAddr::V4(Ipv4Addr::LOCALHOST));
+    Ok(all)
+}
+
+/// The address this computer itself uses to reach the network. Nothing is
+/// sent: connecting a UDP socket only picks the way out.
+fn usual_address() -> Option<IpAddr> {
+    let s = std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+    // 192.0.2.1 is set aside for examples (RFC 5737).
+    s.connect((Ipv4Addr::new(192, 0, 2, 1), 9)).ok()?;
+    s.local_addr().ok().map(|a| a.ip())
+}
+
+/// The first one goes in the QR code, so a phone must be able to reach it:
+/// the usual address, then real networks, then those only virtual machines
+/// and containers on this computer use.
+fn best_first(mut found: Vec<(String, Ipv4Addr)>, usual: Option<IpAddr>) -> Vec<IpAddr> {
+    found.sort_by_key(|(name, ip)| {
+        let kind = match ip.octets() {
+            [169, 254, ..] => 3,
+            _ if !is_private_lan(*ip) => 2,
+            [192, ..] => 0,
+            _ => 1,
+        };
+        (usual != Some(IpAddr::V4(*ip)), is_virtual(name), kind)
     });
-    lan.dedup();
-    lan.push(IpAddr::V4(Ipv4Addr::LOCALHOST));
-    Ok(lan)
+    let mut out: Vec<IpAddr> = Vec::new();
+    for (_, ip) in found {
+        if !out.contains(&IpAddr::V4(ip)) {
+            out.push(IpAddr::V4(ip));
+        }
+    }
+    out
+}
+
+fn is_virtual(interface: &str) -> bool {
+    let n = interface.to_lowercase();
+    [
+        "vethernet",
+        "virtualbox",
+        "vboxnet",
+        "vmware",
+        "vmnet",
+        "docker",
+        "br-",
+        "bridge",
+        "veth",
+        "virbr",
+        "utun",
+        "tun",
+        "wsl",
+    ]
+    .iter()
+    .any(|v| n.starts_with(v))
 }
 
 // ---------- HTTP: the receiver page ----------
@@ -1251,7 +1409,20 @@ async fn receiver(hub: Arc<Hub>, socket: WebSocket, addr: SocketAddr, local: IpA
     let (mut sink, mut stream) = socket.split();
     let (tx, mut rx) = mpsc::unbounded_channel::<String>();
     let writer = tauri::async_runtime::spawn(async move {
-        while let Some(text) = rx.recv().await {
+        let mut ping = tokio::time::interval(PING_EVERY);
+        loop {
+            let text = tokio::select! {
+                t = rx.recv() => match t {
+                    Some(t) => t,
+                    None => break,
+                },
+                _ = ping.tick() => {
+                    if sink.send(Message::Ping(Vec::new().into())).await.is_err() {
+                        break;
+                    }
+                    continue;
+                }
+            };
             let bye = text.starts_with(r#"{"t":"bye""#);
             if sink.send(Message::Text(text.into())).await.is_err() || bye {
                 break;
@@ -1260,6 +1431,10 @@ async fn receiver(hub: Arc<Hub>, socket: WebSocket, addr: SocketAddr, local: IpA
         let _ = sink.close().await;
     });
     let address = addr.ip().to_string();
+    let host = gethostname::gethostname().to_string_lossy().into_owned();
+    let link = tauri::async_runtime::spawn_blocking(move || link::of(local))
+        .await
+        .unwrap_or(Link::Lan);
     let say = |m: &Outbound<'_>| {
         let _ = tx.send(json(m));
     };
@@ -1313,16 +1488,17 @@ async fn receiver(hub: Arc<Hub>, socket: WebSocket, addr: SocketAddr, local: IpA
             say(&reply);
             continue;
         }
-        let decision = match invite {
-            Some(i) => Decision {
+        let invited = invite.is_some();
+        let answer = match invite {
+            Some(i) => Answer::Decided(Decision {
                 allow: true,
                 control: i.control,
-            },
+            }),
             None => {
-                say(&Outbound::Wait);
+                say(&Outbound::Wait { host: &host });
                 let clean = devices::clean_name(&name);
                 tokio::select! {
-                    d = hub.ask(&clean, &address, viewer) => d,
+                    a = hub.ask(&clean, &address, viewer, link) => a,
                     // It gave up: the question goes too, so it can ask again.
                     () = closed(&mut stream) => {
                         hub.drop_requests(&address);
@@ -1332,20 +1508,28 @@ async fn receiver(hub: Arc<Hub>, socket: WebSocket, addr: SocketAddr, local: IpA
                 }
             }
         };
-        if !decision.allow {
-            say(&Outbound::Denied);
-            say(&Outbound::Bye {
-                reason: "Not allowed on the computer.",
-            });
+        let refused = match &answer {
+            Answer::Decided(d) if d.allow => None,
+            Answer::Decided(_) => Some((Some(false), "Not allowed on the computer.")),
+            Answer::Late => Some((Some(true), "Nobody answered on the computer.")),
+            Answer::Off => Some((None, "Sharing was turned off on the computer.")),
+        };
+        if let Some((denied, reason)) = refused {
+            if let Some(late) = denied {
+                say(&Outbound::Denied { late });
+            }
+            say(&Outbound::Bye { reason });
             let _ = writer.await;
             return;
         }
-        let added = hub.lock().devices.add(&name, decision.control);
+        let control = matches!(answer, Answer::Decided(d) if d.control);
+        let extend = crate::settings::Settings::load(&hub.data_dir).extend;
+        let added = hub.lock().devices.add(&name, control, extend);
         match added {
             Ok((id, key)) => {
-                // A computer looking at this one: a copy of the screen
-                // (extending onto another computer comes later).
-                if viewer {
+                // A computer that came to look at this one gets a copy; one
+                // that was picked here follows the choice on Home.
+                if viewer && !invited {
                     if let Err(e) = hub.lock().devices.set_extend(&id, false) {
                         tracing::warn!("{e}");
                     }
@@ -1371,10 +1555,6 @@ async fn receiver(hub: Arc<Hub>, socket: WebSocket, addr: SocketAddr, local: IpA
     };
 
     // 2. In: register the session and say welcome.
-    let host = gethostname::gethostname().to_string_lossy().into_owned();
-    let link = tauri::async_runtime::spawn_blocking(move || link::of(local))
-        .await
-        .unwrap_or(Link::Lan);
     tracing::info!("{} connected from {address} ({link:?})", device.name);
     let session = {
         let mut g = hub.lock();
@@ -1481,12 +1661,13 @@ async fn closed(stream: &mut futures_util::stream::SplitStream<WebSocket>) {
     while next_message(stream).await.is_some() {}
 }
 
-/// The next message we understand; None when the socket closes. Unknown or
-/// broken messages are skipped.
+/// The next message we understand; None when the socket closes or the device
+/// has been silent too long (asleep, out of range: no goodbye then). Unknown
+/// or broken messages are skipped.
 async fn next_message(
     stream: &mut futures_util::stream::SplitStream<WebSocket>,
 ) -> Option<Inbound> {
-    while let Some(frame) = stream.next().await {
+    while let Ok(Some(frame)) = tokio::time::timeout(SILENCE, stream.next()).await {
         match frame {
             Ok(Message::Text(text)) => match serde_json::from_str::<Inbound>(text.as_str()) {
                 Ok(m) => return Some(m),
@@ -1517,6 +1698,29 @@ mod tests {
         for no in ["100.78.249.4", "172.32.0.1", "8.8.8.8", "127.0.0.1"] {
             assert!(!is_private_lan(no.parse().unwrap()), "{no}");
         }
+    }
+
+    #[test]
+    fn the_qr_code_gets_an_address_a_phone_can_reach() {
+        let v4 = |s: &str| s.parse::<Ipv4Addr>().unwrap();
+        // The Windows PC with VirtualBox and Hyper-V next to its real network.
+        let pc = || {
+            vec![
+                ("Ethernet 3".to_string(), v4("192.168.56.1")),
+                ("vEthernet (WSL)".to_string(), v4("172.23.96.1")),
+                ("Ethernet".to_string(), v4("192.168.1.222")),
+                ("Thunderbolt".to_string(), v4("169.254.3.9")),
+            ]
+        };
+        let usual = IpAddr::V4(v4("192.168.1.222"));
+        let all = best_first(pc(), Some(usual));
+        assert_eq!(all[0], usual);
+        assert_eq!(all[3], IpAddr::V4(v4("172.23.96.1")));
+        assert_eq!(all.len(), 4);
+        // Behind a VPN the usual address isn't one of them: real ones first.
+        let vpn = best_first(pc(), Some(IpAddr::V4(v4("100.78.249.4"))));
+        assert_eq!(vpn[0], IpAddr::V4(v4("192.168.56.1")));
+        assert_eq!(vpn[2], IpAddr::V4(v4("169.254.3.9")));
     }
 
     #[test]

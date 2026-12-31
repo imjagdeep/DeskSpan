@@ -20,6 +20,7 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONObject
+import org.webrtc.AudioTrack
 import org.webrtc.DataChannel
 import org.webrtc.DefaultVideoDecoderFactory
 import org.webrtc.EglBase
@@ -36,21 +37,55 @@ import org.webrtc.VideoTrack
 import org.webrtc.audio.JavaAudioDeviceModule
 import java.nio.ByteBuffer
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToLong
 
 sealed interface Phase {
     data object Idle : Phase
-    data class Connecting(val text: String) : Phase
+    data object Connecting : Phase
     data class Code(val message: String?) : Phase
 
     /** Allow is showing on the computer. */
     data object Waiting : Phase
 
-    /** Connected; the picture is off or on its way. */
-    data class Connected(val text: String) : Phase
+    /** Let in; the picture is on its way. The note says what holds it up. */
+    data class Starting(val note: String?) : Phase
     data object Live : Phase
-    data class Ended(val why: String) : Phase
+
+    /** It was live; getting it back by itself. */
+    data object Lost : Phase
+    data class Ended(val why: End) : Phase
 }
+
+sealed interface End {
+    data object Denied : End
+    data object Late : End
+    data object Unreachable : End
+    data object BadAddress : End
+    data class NoPicture(val note: String?) : End
+    data class Bye(val reason: String) : End
+}
+
+/** How long each step may take, in milliseconds, so none can stay for ever. */
+private object Limit {
+    const val CONNECT = 10_000L
+
+    /** The computer itself gives up after 120 s. */
+    const val ALLOW = 130_000L
+    const val OFFER = 20_000L
+
+    /** An extra display and, the first time, the video encoder. */
+    const val PICTURE = 30_000L
+
+    /** A new offer after the picture failed. */
+    const val AGAIN = 8_000L
+}
+
+private const val SOON = 300L
+private const val CANT = "This device couldn't start the picture."
+
+/** Behind enough to notice. */
+fun lagging(t: Telemetry) = (t.rttMs ?: 0.0) > 80 || (t.delayMs ?: 0.0) > 150
 
 /** Everything here runs on the main thread; WebRTC's and OkHttp's callbacks hop over with [ui]. */
 class Session(private val context: Context, private val scope: CoroutineScope, private val name: String) {
@@ -60,7 +95,20 @@ class Session(private val context: Context, private val scope: CoroutineScope, p
         private set
     var stats by mutableStateOf(Telemetry())
         private set
+
+    /** Behind enough to notice, for a few seconds. */
+    var slow by mutableStateOf(false)
+        private set
     var control by mutableStateOf(false)
+        private set
+
+    /** Touches go to the computer (if it allows control). */
+    var touch by mutableStateOf(true)
+    var hasSound by mutableStateOf(false)
+        private set
+    var sound by mutableStateOf(true)
+        private set
+    var host by mutableStateOf("")
         private set
     var address by mutableStateOf<Address?>(null)
         private set
@@ -81,13 +129,25 @@ class Session(private val context: Context, private val scope: CoroutineScope, p
     private var peer: PeerConnection? = null
     private var input: DataChannel? = null
     private var auth: Auth? = null
-    private var host = ""
+    private var audio: AudioTrack? = null
+
+    /** Finds the computer again when its address changed. */
+    var locate: (suspend (service: String) -> Address?)? = null
     private var service: String? = null
     private var welcomed = false
 
     /** It let us in once: after a drop, try again by itself. */
     private var keepTrying = false
-    private var retry = 1000L
+    private var pause = SOON
+    private var tries = 0
+
+    /** The picture was on: show "lost" until it is again. */
+    private var wasLive = false
+    private var pictureless = 0
+    private var note: String? = null
+    private var slowFor = 0
+    private var pairedId: String? = null
+    private var clock: Job? = null
     private var ticking: Job? = null
 
     private val factory: PeerConnectionFactory by lazy {
@@ -111,6 +171,25 @@ class Session(private val context: Context, private val scope: CoroutineScope, p
         scope.launch { what() }
     }
 
+    // one phase at a time, one clock
+
+    /** The only place the phase changes. */
+    private fun set(p: Phase, limit: Long? = null, then: () -> Unit = {}) {
+        clock?.cancel()
+        phase = p
+        clock = limit?.let {
+            scope.launch {
+                delay(it)
+                // Its own clock is done; what follows may start the next one.
+                clock = null
+                then()
+            }
+        }
+    }
+
+    /** On the way back after a drop the page stays the same. */
+    private fun progress(p: Phase, limit: Long, then: () -> Unit) = set(if (wasLive) Phase.Lost else p, limit, then)
+
     // connecting
 
     fun connect(to: Address, token: String? = null, known: Paired? = null, service: String? = null) {
@@ -118,16 +197,42 @@ class Session(private val context: Context, private val scope: CoroutineScope, p
         address = to
         val saved = known ?: paired.firstOrNull { it.address == to }
         auth = token?.let(Auth::Token) ?: saved?.let { Auth.Device(it.id, it.key) } ?: Auth.Ask // new here: no code
-        host = saved?.host ?: service ?: to.text
+        host = saved?.host ?: service ?: "your computer"
         this.service = service ?: saved?.service
+        pairedId = saved?.id
         open()
     }
 
     /** The six digits typed by the user. */
     fun submit(code: String) {
         auth = Auth.Code(code)
-        phase = Phase.Connecting("Checking the code…")
-        if (socket == null) open() else hello()
+        if (socket == null) {
+            open()
+        } else {
+            progress(Phase.Connecting, Limit.CONNECT, ::dropped)
+            hello()
+        }
+    }
+
+    /** Try Again and Reconnect. */
+    fun again() {
+        val to = address ?: return
+        if (phase == Phase.Lost) {
+            hangUp()
+            open()
+        } else {
+            connect(to, known = paired.firstOrNull { it.id == pairedId }, service = service)
+        }
+    }
+
+    /** Back on screen: don't sit out the pause. */
+    fun wake() {
+        if (phase == Phase.Lost && socket == null) open()
+    }
+
+    fun switchSound() {
+        sound = !sound
+        audio?.setEnabled(sound)
     }
 
     fun forget(p: Paired) {
@@ -137,22 +242,23 @@ class Session(private val context: Context, private val scope: CoroutineScope, p
 
     fun leave() {
         close()
-        phase = Phase.Idle
+        set(Phase.Idle)
     }
 
     private fun open() {
         val to = address ?: return
         if (auth == null) {
-            phase = Phase.Code(null)
+            set(Phase.Code(null))
             return
         }
-        phase = Phase.Connecting("Connecting to $host…")
+        note = null
+        progress(Phase.Connecting, Limit.CONNECT, ::dropped)
         welcomed = false
         val request = try {
             // OkHttp wants http for the address of a WebSocket too.
             Request.Builder().url(to.socket.replaceFirst("ws:", "http:")).build()
         } catch (_: IllegalArgumentException) {
-            phase = Phase.Ended("That address isn't right.")
+            set(Phase.Ended(End.BadAddress))
             return
         }
         socket = http.newWebSocket(
@@ -179,23 +285,39 @@ class Session(private val context: Context, private val scope: CoroutineScope, p
         socket?.send(m.toString())
     }
 
-    /** The computer went away without saying goodbye. */
+    /** The computer went away without saying goodbye, or doesn't answer. */
     private fun dropped() {
-        socket?.cancel()
-        socket = null
-        welcomed = false
-        closePeer()
-        if (!keepTrying) {
-            phase = Phase.Ended("Can't reach $host. Check that DeskSpan is sharing there and that this device is on the same network.")
+        // It hangs up on a slow typist; the code still works.
+        if (phase is Phase.Code) {
+            socket = null
             return
         }
-        phase = Phase.Connecting("Connection lost. Trying again…")
-        val wait = retry
-        val to = address
-        retry = (retry * 2).coerceAtMost(15_000)
+        hangUp()
+        if (!keepTrying) {
+            finish(End.Unreachable)
+            return
+        }
+        val wait = pause
+        pause = (pause * 2).coerceAtMost(15_000)
+        tries++
+        progress(Phase.Connecting, wait, ::reopen)
+    }
+
+    private fun reopen() {
+        // It may have a new address by now: ask the network by its name.
+        val name = service
+        val find = locate
+        val before = address
+        if (tries <= 2 || name == null || find == null || before?.isCable != false) {
+            open()
+            return
+        }
+        progress(Phase.Connecting, Limit.CONNECT, ::open)
         scope.launch {
-            delay(wait)
-            if (socket == null && address == to && phase is Phase.Connecting) open()
+            val found = find(name)
+            if (socket != null || address != before || !keepTrying) return@launch
+            if (found != null) address = found
+            open()
         }
     }
 
@@ -206,29 +328,38 @@ class Session(private val context: Context, private val scope: CoroutineScope, p
                 (auth as? Auth.Device)?.let { a -> paired.firstOrNull { it.id == a.id }?.let(::forget) }
                 if (auth == Auth.Ask) {
                     auth = null
-                    phase = Phase.Code(null)
+                    set(Phase.Code(null))
                 } else {
                     auth = Auth.Ask
+                    progress(Phase.Connecting, Limit.CONNECT, ::dropped)
                     hello()
                 }
             }
-            is Inbound.WrongCode -> phase = Phase.Code(
-                if (m.left > 0) "That code didn't match. ${m.left} ${if (m.left == 1) "try" else "tries"} left." else "The computer made a new code. Type the new one.",
+            is Inbound.WrongCode -> set(
+                Phase.Code(if (m.left > 0) "That code didn't match. Try again." else "That code didn't match. The computer now shows a new one."),
             )
-            Inbound.Wait -> phase = Phase.Waiting
-            Inbound.Denied -> finish("The computer said no.")
+            is Inbound.Wait -> {
+                m.host?.let { host = it }
+                wasLive = false
+                set(Phase.Waiting, Limit.ALLOW) { finish(End.Late) }
+            }
+            is Inbound.Denied -> finish(if (m.late) End.Late else End.Denied)
             is Inbound.Welcome -> welcome(m)
             is Inbound.Offer -> answer(m.sdp)
             is Inbound.Control -> control = m.on
-            is Inbound.Notice -> if (phase != Phase.Live) phase = Phase.Connected(m.text)
-            is Inbound.Bye -> finish(m.reason)
+            is Inbound.Notice -> {
+                note = m.text
+                // Same clock: only the words change.
+                if (phase is Phase.Starting) phase = Phase.Starting(m.text)
+            }
+            is Inbound.Bye -> finish(End.Bye(m.reason))
         }
     }
 
     private fun welcome(m: Inbound.Welcome) {
         welcomed = true
         keepTrying = true
-        retry = 1000
+        pairedId = m.id
         host = m.host
         control = m.control
         val at = address ?: return
@@ -244,29 +375,45 @@ class Session(private val context: Context, private val scope: CoroutineScope, p
             paired = listOf(now) + paired.filter { it.id != now.id }
             store.save(paired)
         }
-        phase = Phase.Connected("Starting the picture…")
+        progress(Phase.Starting(null), Limit.OFFER, ::pictureLate)
         send(Outbound.screenStart())
     }
 
-    private fun finish(why: String) {
+    private fun pictureLate() {
+        pictureless++
+        if (pictureless < 2) dropped() else finish(End.NoPicture(note))
+    }
+
+    private fun finish(why: End) {
         close()
-        phase = Phase.Ended(why)
+        set(Phase.Ended(why))
+    }
+
+    private fun hangUp() {
+        val s = socket
+        socket = null
+        // A computer that is gone never answers a polite goodbye.
+        if (s?.close(1000, null) == false || wasLive) s?.cancel()
+        welcomed = false
+        closePeer()
     }
 
     private fun close() {
-        socket?.close(1000, null)
-        socket = null
-        closePeer()
-        welcomed = false
+        wasLive = false
+        hangUp()
         keepTrying = false
         control = false
-        retry = 1000
+        pause = SOON
+        tries = 0
+        pictureless = 0
+        note = null
     }
 
     // the picture
 
     private fun answer(sdp: String) {
         closePeer()
+        progress(Phase.Starting(note), Limit.PICTURE, ::pictureLate)
         // Same network only: no STUN or TURN servers.
         val config = PeerConnection.RTCConfiguration(emptyList()).apply {
             sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
@@ -276,7 +423,7 @@ class Session(private val context: Context, private val scope: CoroutineScope, p
         val watcher = Watcher()
         val p = factory.createPeerConnection(config, watcher)
         if (p == null) {
-            phase = Phase.Connected("This device couldn't start the picture.")
+            finish(End.NoPicture(CANT))
             return
         }
         watcher.of = p
@@ -303,7 +450,7 @@ class Session(private val context: Context, private val scope: CoroutineScope, p
         override fun onSetFailure(e: String?) = failed(e)
         private fun failed(e: String?) {
             Log.e(TAG, "$what: $e")
-            ui { if (peer === p) phase = Phase.Connected("This device couldn't start the picture.") }
+            ui { if (peer === p) finish(End.NoPicture(CANT)) }
         }
     }
 
@@ -313,15 +460,20 @@ class Session(private val context: Context, private val scope: CoroutineScope, p
 
         override fun onIceCandidate(c: IceCandidate) = mine { send(Outbound.ice(c.sdp, c.sdpMid, c.sdpMLineIndex)) }
         override fun onAddTrack(receiver: RtpReceiver, streams: Array<out MediaStream>) {
-            val track = receiver.track() as? VideoTrack ?: return
-            mine { live(track) }
+            when (val track = receiver.track()) {
+                is VideoTrack -> mine { arrived(track) }
+                is AudioTrack -> mine {
+                    track.setEnabled(sound)
+                    audio = track
+                    hasSound = true
+                }
+            }
         }
         override fun onDataChannel(channel: DataChannel) {
             if (channel.label() == "input") mine { input = channel }
         }
         override fun onConnectionChange(state: PeerConnection.PeerConnectionState) {
-            // The computer notices too and sends a new offer.
-            if (state == PeerConnection.PeerConnectionState.FAILED) mine { phase = Phase.Connected("The picture stopped. Reconnecting…") }
+            if (state == PeerConnection.PeerConnectionState.FAILED) mine(::pictureFailed)
         }
         override fun onSignalingChange(state: PeerConnection.SignalingState) = Unit
         override fun onIceConnectionChange(state: PeerConnection.IceConnectionState) = Unit
@@ -336,18 +488,39 @@ class Session(private val context: Context, private val scope: CoroutineScope, p
     private fun closePeer() {
         ticking?.cancel()
         ticking = null
+        // The page keeps the last picture on screen.
         video = null
+        audio = null
+        hasSound = false
         input = null
         stats = Telemetry()
+        slow = false
+        slowFor = 0
         val p = peer
         peer = null
         // Not now: the view still draws the track until the next frame.
         if (p != null) scope.launch { p.dispose() }
     }
 
-    private fun live(track: VideoTrack) {
+    private fun live() {
+        wasLive = true
+        pictureless = 0
+        pause = SOON
+        tries = 0
+        set(Phase.Live)
+    }
+
+    /** The computer notices too and sends a new offer; if not, start over. */
+    private fun pictureFailed() {
+        closePeer()
+        progress(Phase.Starting(null), Limit.AGAIN, ::dropped)
+    }
+
+    private fun arrived(track: VideoTrack) {
         video = track
-        phase = Phase.Live
+        // "Live" is when a picture is really there, not when one was promised.
+        val seen = AtomicBoolean()
+        track.addSink { if (seen.compareAndSet(false, true)) ui { if (video === track) live() } }
         ticking = scope.launch {
             var before: Sample? = null
             while (isActive) {
@@ -359,6 +532,9 @@ class Session(private val context: Context, private val scope: CoroutineScope, p
                         val (figures, sample) = measure(report, before) ?: return@ui
                         before = sample
                         stats = figures
+                        // Three seconds in a row, so one hiccup doesn't raise it.
+                        slowFor = if (lagging(figures)) slowFor + 1 else 0
+                        slow = slowFor >= 3
                         send(Outbound.stats(figures))
                     }
                 }
@@ -370,7 +546,7 @@ class Session(private val context: Context, private val scope: CoroutineScope, p
 
     fun input(event: JSONObject) {
         val c = input ?: return
-        if (!control || c.state() != DataChannel.State.OPEN) return
+        if (!control || !touch || c.state() != DataChannel.State.OPEN) return
         c.send(DataChannel.Buffer(ByteBuffer.wrap(event.toString().toByteArray()), false))
     }
 }

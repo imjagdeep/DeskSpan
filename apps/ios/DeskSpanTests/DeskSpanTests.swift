@@ -15,6 +15,11 @@ final class DeskSpanTests: XCTestCase {
             XCTAssertNotNil(Inbound(text), name)
         }
         XCTAssertEqual(Inbound(#"{"t":"welcome","id":"a","host":"pc","control":true}"#), .welcome(id: "a", key: nil, host: "pc", control: true))
+        XCTAssertEqual(Inbound(#"{"t":"wait","host":"Studio Mac"}"#), .wait(host: "Studio Mac"))
+        // A computer with an older DeskSpan doesn't say who it is.
+        XCTAssertEqual(Inbound(#"{"t":"wait"}"#), .wait(host: nil))
+        XCTAssertEqual(Inbound(#"{"t":"denied"}"#), .denied(late: false))
+        XCTAssertEqual(Inbound(#"{"t":"denied","late":true}"#), .denied(late: true))
         XCTAssertNil(Inbound(#"{"t":"format-disk"}"#))
         XCTAssertNil(Inbound("not json"))
     }
@@ -82,5 +87,33 @@ final class DeskSpanTests: XCTestCase {
         XCTAssertNil(KeyCodes.code(200))
         XCTAssertEqual(Session.tcpPort(in: "a=mid:0\r\na=candidate:1 1 tcp 99 127.0.0.1 51234 typ host tcptype passive\r\n"), 51234)
         XCTAssertNil(Session.tcpPort(in: "a=candidate:1 1 udp 99 192.168.1.5 51234 typ host\r\n"))
+    }
+
+    @MainActor func testEveryCardHasAWayOut() {
+        let all: [Session.Phase] = [.connecting, .code(message: nil), .waiting, .starting(note: nil), .lost]
+            + [.denied, .late, .unreachable, .address, .noPicture(nil), .bye("Stopped there.")].map(Session.Phase.ended)
+        for p in all {
+            let n = Notice(p, host: "Studio Mac")
+            XCTAssertFalse(n.title.isEmpty, "\(p)")
+            XCTAssertFalse(n.close.isEmpty, "\(p)")
+        }
+        XCTAssertEqual(Notice(.waiting, host: "Studio Mac").title, "Waiting for Studio Mac…")
+        XCTAssertEqual(Notice(.ended(.denied), host: "Studio Mac").go, "Try Again")
+        XCTAssertEqual(Notice(.lost, host: "Studio Mac").go, "Reconnect")
+    }
+
+    /// Nobody answers on this port: it must end by itself, with a way to retry.
+    @MainActor func testAnUnreachableComputerEnds() async throws {
+        let s = Session(tunnel: .shared)
+        s.connect(to: Address(host: "192.0.2.1", port: 47800))
+        XCTAssertEqual(s.phase, .connecting)
+        for _ in 0 ..< 150 where s.phase == .connecting { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertEqual(s.phase, .ended(.unreachable))
+    }
+
+    func testCallsItSlowOnlyWhenItCanBeNoticed() {
+        XCTAssertFalse(Session.lagging(Telemetry(rtt_ms: 5, delay_ms: 49)))
+        XCTAssertTrue(Session.lagging(Telemetry(rtt_ms: 120, delay_ms: 60)))
+        XCTAssertFalse(Session.lagging(Telemetry()))
     }
 }

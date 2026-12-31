@@ -1,4 +1,4 @@
-// The app's three pages. Pieces and colours: packages/ui/SPEC.md.
+// The home page and its pieces. Pieces and colours: packages/ui/SPEC.md.
 
 package app.deskspan.screen.ui
 
@@ -27,28 +27,20 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
@@ -61,23 +53,16 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import app.deskspan.screen.Address
 import app.deskspan.screen.Finder
 import app.deskspan.screen.Paired
-import app.deskspan.screen.Phase
-import app.deskspan.screen.ScreenView
 import app.deskspan.screen.Session
-import app.deskspan.screen.Telemetry
 import app.deskspan.screen.shownName
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import org.webrtc.VideoTrack
-import java.util.Locale
 
 val LocalDesk = staticCompositionLocalOf { LightColors }
 
@@ -196,123 +181,10 @@ fun InviteQuestion(host: String, answer: (Boolean) -> Unit) = Dialog(onDismissRe
     }
 }
 
-/** Everything between choosing a computer and the picture. */
-@Composable
-fun StatusPage(session: Session) {
-    val c = LocalDesk.current
-    Box(Modifier.fillMaxSize().safeDrawingPadding().padding(20.dp), contentAlignment = Alignment.Center) {
-        Column(
-            Modifier.widthIn(max = 440.dp).clip(RoundedCornerShape(RadiusCard)).background(c.group).padding(28.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            when (val p = session.phase) {
-                is Phase.Connecting -> Busy(p.text)
-                is Phase.Connected -> Busy(p.text)
-                Phase.Waiting -> {
-                    Words("Click Allow on the computer", size = 21, weight = FontWeight.Bold, center = true)
-                    Words("DeskSpan there is asking whether this device may connect.", c.text2, center = true)
-                }
-                is Phase.Code -> {
-                    Words("Type the code from the computer", size = 21, weight = FontWeight.Bold, center = true)
-                    Words(p.message ?: "It's under the QR code, on the Share screen page.", c.text2, center = true)
-                    CodeField(session)
-                }
-                is Phase.Ended -> {
-                    Words(p.why, center = true)
-                    session.address?.let { a -> Pill("Try again", filled = true) { session.connect(a) } }
-                }
-                Phase.Idle, Phase.Live -> Unit
-            }
-            Pill("Back") { session.leave() }
-        }
-    }
-}
-
-@Composable
-private fun Busy(text: String) {
-    CircularProgressIndicator(color = LocalDesk.current.text2)
-    Words(text, center = true)
-}
-
-@Composable
-private fun CodeField(session: Session) {
-    val code = rememberTextFieldState()
-    val focus = remember { FocusRequester() }
-    Field(
-        code, "000000", Modifier.widthIn(max = 220.dp).focusRequester(focus), KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-        filter = { if (!asCharSequence().all { it in '0'..'9' } || length > 6) revertAllChanges() },
-        style = TextStyle(fontSize = 32.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center),
-    )
-    LaunchedEffect(Unit) {
-        focus.requestFocus()
-        snapshotFlow { code.text.toString() }.collect {
-            if (it.length == 6) {
-                session.submit(it)
-                code.clearText()
-            }
-        }
-    }
-}
-
-/** The computer's screen, with the controls that three fingers bring back. */
-@Composable
-fun ScreenPage(session: Session, track: VideoTrack) {
-    var bar by remember { mutableStateOf(true) }
-    var asked by remember { mutableIntStateOf(0) }
-    var keep by rememberSaveable { mutableStateOf(false) }
-    val cable = session.address?.isCable == true
-    LaunchedEffect(asked) {
-        delay(4000)
-        bar = false
-    }
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
-        AndroidView(
-            factory = {
-                ScreenView(it, session.egl.eglBaseContext, session::input) {
-                    bar = true
-                    asked++
-                }
-            },
-            update = { it.show(track) },
-            onRelease = { it.release() },
-            modifier = Modifier.fillMaxSize(),
-        )
-        if (bar) {
-            Row(
-                Modifier.align(Alignment.TopCenter).padding(12.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.72f)).padding(8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Figures(session.stats, cable)
-                GlassPill(if (keep) "Hide figures" else "Keep figures") { keep = !keep }
-                GlassPill("Disconnect") { session.leave() }
-            }
-        } else if (keep) {
-            Box(Modifier.align(Alignment.TopCenter).padding(8.dp)) { Figures(session.stats, cable) }
-        }
-    }
-}
-
-@Composable
-private fun Figures(s: Telemetry, cable: Boolean) {
-    val text = listOfNotNull(
-        if (cable) "USB" else "WIFI",
-        s.fps?.let { "%.0f fps".format(Locale.ROOT, it) },
-        s.rttMs?.let { "%.1f ms".format(Locale.ROOT, it) },
-        s.kbps?.let { "%.1f Mbit/s".format(Locale.ROOT, it / 1000) },
-        s.dropped?.let { "$it dropped" },
-    ).joinToString("  ")
-    Text(
-        text, color = Color.White, fontSize = 12.sp, fontFamily = FontFamily.Monospace, maxLines = 1,
-        modifier = Modifier.clip(CircleShape).background(Color.Black.copy(alpha = 0.6f)).padding(10.dp, 5.dp),
-    )
-}
-
 // pieces
 
 @Composable
-private fun Words(text: String, color: Color = LocalDesk.current.text, size: Int = 16, weight: FontWeight = FontWeight.Normal, center: Boolean = false) =
+internal fun Words(text: String, color: Color = LocalDesk.current.text, size: Int = 16, weight: FontWeight = FontWeight.Normal, center: Boolean = false) =
     Text(text, color = color, fontSize = size.sp, lineHeight = (size * 1.35).sp, fontWeight = weight, textAlign = if (center) TextAlign.Center else null)
 
 @Composable
@@ -350,14 +222,7 @@ private fun Pill(text: String, filled: Boolean = false, enabled: Boolean = true,
 }
 
 @Composable
-private fun GlassPill(text: String, onClick: () -> Unit) = Box(
-    Modifier.clip(CircleShape).background(Color.White.copy(alpha = 0.16f)).clickable(role = Role.Button, onClick = onClick)
-        .heightIn(min = 48.dp).padding(horizontal = 14.dp),
-    contentAlignment = Alignment.Center,
-) { Words(text, Color.White, 14, FontWeight.SemiBold) }
-
-@Composable
-private fun Field(
+internal fun Field(
     state: TextFieldState,
     hint: String,
     modifier: Modifier = Modifier,

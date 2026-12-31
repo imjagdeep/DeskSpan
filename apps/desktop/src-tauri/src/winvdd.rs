@@ -160,7 +160,9 @@ fn replace_between(text: &str, open: &str, close: &str, inner: &str) -> String {
 /// Show one virtual monitor sized for `plan`; its xcap monitor id.
 pub fn create(plan: DisplayPlan) -> Result<u32, String> {
     if !installed() {
-        return Err("the Windows display driver isn't installed (DeskSpan › Share screen › Extend on Windows)".into());
+        return Err(
+            "the Windows display driver isn't installed (DeskSpan › Home › Extend Desktop)".into(),
+        );
     }
     let before: HashSet<u32> = monitor_ids();
     // Windows has no Retina-style backing here: the desktop gets the

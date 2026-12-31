@@ -126,8 +126,15 @@ pub enum Outbound<'a> {
         left: u32,
     },
     /// Waiting for the user's OK on the computer.
-    Wait,
-    Denied,
+    Wait {
+        /// This computer's name, for "Waiting for <name>".
+        host: &'a str,
+    },
+    Denied {
+        /// Nobody answered in time, rather than a no.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        late: bool,
+    },
     Welcome {
         id: &'a str,
         /// Only for a newly allowed device: keep it to reconnect.
@@ -225,8 +232,9 @@ mod tests {
         let sent = [
             ("need-code", Outbound::NeedCode),
             ("wrong-code", Outbound::WrongCode { left: 3 }),
-            ("wait", Outbound::Wait),
-            ("denied", Outbound::Denied),
+            ("wait", Outbound::Wait { host: "Studio Mac" }),
+            ("denied", Outbound::Denied { late: false }),
+            ("denied-late", Outbound::Denied { late: true }),
             (
                 "welcome-new",
                 Outbound::Welcome {

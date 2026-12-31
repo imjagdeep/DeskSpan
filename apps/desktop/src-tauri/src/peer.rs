@@ -217,6 +217,8 @@ pub async fn run(
     let mut pt: Option<Pt> = None;
     let mut sounds: Option<broadcast::Receiver<Arc<crate::audio::Packet>>> = None;
     let mut audio_pt: Option<Pt> = None;
+    // What the Sound switch said last; it works while connected too.
+    let mut sound_was = false;
     let ended = 'outer: loop {
         // Drain everything the engine wants to do (the str0m contract).
         let timeout = loop {
@@ -257,7 +259,8 @@ pub async fn run(
                         hub.set_picture_view(session, video.view());
                         // Sound if the computer can capture it and it's on.
                         audio_pt = pick_opus(&mut rtc, audio_mid);
-                        if audio_pt.is_some() && hub.sound_on() {
+                        sound_was = hub.sound_on();
+                        if audio_pt.is_some() && sound_was {
                             sounds = crate::audio::shared().subscribe();
                         }
                     }
@@ -318,6 +321,11 @@ pub async fn run(
                 Some(Inbound::Stats(s)) => {
                     video.report(session, &s);
                     hub.set_picture_view(session, video.view());
+                    let sound = hub.sound_on();
+                    if audio_pt.is_some() && sound != sound_was {
+                        sound_was = sound;
+                        sounds = if sound { crate::audio::shared().subscribe() } else { None };
+                    }
                 }
                 Some(_) => {}
             },

@@ -27,7 +27,7 @@ pub struct Found {
     pub address: String,
     /// Every address it announced, as "ip:port".
     pub addresses: Vec<String>,
-    /// What it is, for a screen: "ipad", "iphone", "android".
+    /// What it is, for a screen: "ipad", "iphone", "android", "computer".
     pub kind: Option<String>,
 }
 
@@ -35,6 +35,8 @@ struct State {
     daemon: Option<ServiceDaemon>,
     /// Our own announcement, while sharing.
     announced: Option<String>,
+    /// And as a screen for others, while DeskSpan is open.
+    screen: Option<String>,
 }
 
 fn state() -> &'static Mutex<State> {
@@ -43,6 +45,7 @@ fn state() -> &'static Mutex<State> {
         Mutex::new(State {
             daemon: None,
             announced: None,
+            screen: None,
         })
     })
 }
@@ -120,6 +123,26 @@ pub fn announce(port: u16) {
     if let Some(old) = s.announced.take() {
         let _ = d.unregister(&old);
     }
+    s.announced = register(&d, SERVICE, port, None);
+}
+
+/// Other computers can pick this one as a screen.
+pub fn announce_screen() {
+    let mut s = lock();
+    match daemon(&mut s) {
+        Ok(d) => {
+            s.screen = register(
+                &d,
+                SCREENS,
+                deskspan_protocol::NEARBY_PORT,
+                Some("computer"),
+            );
+        }
+        Err(e) => tracing::warn!("{e}"),
+    }
+}
+
+fn register(d: &ServiceDaemon, service: &str, port: u16, kind: Option<&str>) -> Option<String> {
     let name = display_name();
     // mDNS host names are plain labels ending in ".local.".
     let label: String = name
@@ -129,8 +152,11 @@ pub fn announce(port: u16) {
     let mut props = HashMap::new();
     props.insert("name".to_string(), name.clone());
     props.insert("v".to_string(), "1".to_string());
+    if let Some(kind) = kind {
+        props.insert("kind".to_string(), kind.to_string());
+    }
     let info = match ServiceInfo::new(
-        SERVICE,
+        service,
         &name,
         &format!("{label}-deskspan.local."),
         "",
@@ -140,16 +166,19 @@ pub fn announce(port: u16) {
         Ok(i) => i.enable_addr_auto(),
         Err(e) => {
             tracing::warn!("cannot announce this computer: {e}");
-            return;
+            return None;
         }
     };
     let full = info.get_fullname().to_string();
     match d.register(info) {
         Ok(()) => {
             tracing::info!("announced as {full} on port {port}");
-            s.announced = Some(full);
+            Some(full)
         }
-        Err(e) => tracing::warn!("cannot announce this computer: {e}"),
+        Err(e) => {
+            tracing::warn!("cannot announce this computer: {e}");
+            None
+        }
     }
 }
 
@@ -187,7 +216,7 @@ fn search(service: &str, wait: Duration) -> Result<Vec<Found>, String> {
     let _one = ONE.lock().unwrap_or_else(|p| p.into_inner());
     let (d, own) = {
         let mut s = lock();
-        (daemon(&mut s)?, s.announced.clone())
+        (daemon(&mut s)?, [s.announced.clone(), s.screen.clone()])
     };
     let rx = d
         .browse(service)
@@ -197,7 +226,7 @@ fn search(service: &str, wait: Duration) -> Result<Vec<Found>, String> {
     while let Some(left) = until.checked_duration_since(Instant::now()) {
         match rx.recv_timeout(left) {
             Ok(ServiceEvent::ServiceResolved(r)) => {
-                if own.as_deref() == Some(r.get_fullname()) {
+                if own.iter().flatten().any(|o| o == r.get_fullname()) {
                     continue;
                 }
                 let name = r

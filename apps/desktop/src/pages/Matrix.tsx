@@ -1,9 +1,8 @@
-// Device Matrix: every paired device, how it's connected and how the picture
-// is doing, with the Session Inspector for the selected one beside it.
+// Connection details: every paired device, how it's connected and how the picture
+// is doing, with the figures and log for the selected one beside it.
 
 import { useCallback, useEffect, useState } from "react";
 import { Empty, PageHeader } from "../components/Common";
-import { Nearby } from "../components/Nearby";
 import { DevicesIcon } from "../components/Icons";
 import type { Page } from "../components/Sidebar";
 import { api, type CableReport, type Device, type HubStatus } from "../lib/api";
@@ -44,17 +43,10 @@ export function Matrix({ onNavigate }: { onNavigate: (p: Page) => void }) {
   const [devices, setDevices] = useState<Device[] | null>(null);
   const cable = usePolled(api.cableReport, 3000);
   const log = usePolled(api.recentLog, 2000);
-  const watching = (hub?.sessions.length ?? 0) > 0;
 
   // A device was added, connected, renamed or removed.
   const who = hub?.sessions.map((s) => s.session).join() ?? "";
   useEffect(() => void api.devices().then(setDevices).catch(toastError), [who]);
-  // The figures move every second while a screen is connected.
-  useEffect(() => {
-    if (!watching) return;
-    const t = window.setInterval(() => void refreshHub(), 1000);
-    return () => window.clearInterval(t);
-  }, [watching]);
 
   const act = useCallback((f: () => Promise<void>) => void f().then(refreshHub).catch(toastError), []);
 
@@ -64,24 +56,10 @@ export function Matrix({ onNavigate }: { onNavigate: (p: Page) => void }) {
 
   return (
     <div className="page matrix-page">
-      <PageHeader title="Device Matrix">
-        {hub.requests.length > 0 && (
-          <button className="primary" onClick={() => onNavigate("share")}>
-            {hub.requests.length === 1 ? `${hub.requests[0].name} wants to connect` : `${hub.requests.length} devices want to connect`}
-          </button>
-        )}
-        {hub.running ? (
-          <button onClick={() => onNavigate("share")}>Add a device</button>
-        ) : (
-          <button className="primary" onClick={() => act(api.startSharing)}>
-            Start sharing
-          </button>
-        )}
-      </PageHeader>
+      <PageHeader title="Connection details" subtitle="Figures and log, for when something isn't right" />
 
       <div className="matrix-grid">
         <div>
-          <Nearby />
           {list.length === 0 ? (
             <Empty Icon={DevicesIcon} title="No devices yet" text="Devices you connect are listed here." />
           ) : (
@@ -195,9 +173,9 @@ function Inspector({ r, log, onSettings }: { r: Row | null; log: string[]; onSet
     ["Packets lost", t?.lost?.toString() ?? "—"],
   ];
   return (
-    <aside className="card inspector" aria-label="Session Inspector">
+    <aside className="card inspector" aria-label="Figures">
       <div className="card-head">
-        <h2>Session Inspector</h2>
+        <h2>Figures</h2>
         {r?.device && (
           <button className="link small" onClick={onSettings}>
             Device settings

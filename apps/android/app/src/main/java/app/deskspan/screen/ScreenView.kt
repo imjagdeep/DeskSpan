@@ -44,9 +44,12 @@ class ScreenView(context: Context, egl: EglBase.Context, private val send: (JSON
         contentDescription = "The computer's screen"
     }
 
+    /** Touches go to the computer; otherwise a tap shows the controls. */
+    var passes = false
+
+    /** Null keeps the last picture. The old track was closed by its session: nothing to take off it. */
     fun show(new: VideoTrack?) {
         if (new === track) return
-        track?.removeSink(picture)
         track = new
         new?.addSink(picture)
     }
@@ -96,6 +99,10 @@ class ScreenView(context: Context, egl: EglBase.Context, private val send: (JSON
 
     @SuppressLint("ClickableViewAccessibility") // The picture is not a button.
     override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (!passes) {
+            if (e.actionMasked == MotionEvent.ACTION_DOWN) showBar()
+            return true
+        }
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 requestUnbufferedDispatch(e)
@@ -122,7 +129,7 @@ class ScreenView(context: Context, egl: EglBase.Context, private val send: (JSON
         if (!e.isFromSource(InputDevice.SOURCE_CLASS_POINTER)) return super.onGenericMotionEvent(e)
         when (e.actionMasked) {
             MotionEvent.ACTION_HOVER_MOVE -> {
-                if (e.y < 8) showBar()
+                if (e.y < 10 || !passes) showBar()
                 val spot = Spot.of(e.x, e.y, width, height, picW, picH)
                 send(JSONObject().put("k", "p").put("e", "m").put("id", 0).put("pt", "m").put("x", spot.x).put("y", spot.y).put("pr", 0).put("tx", 0).put("ty", 0).put("b", 0))
             }

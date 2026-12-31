@@ -87,7 +87,7 @@ export function Devices() {
     <div className="page">
       <PageHeader title="Devices" subtitle="Phones, tablets and computers you've allowed" />
       {list === null ? null : list.length === 0 ? (
-        <Empty Icon={DevicesIcon} title="No devices yet" text="Devices you allow on the Share screen page show up here." />
+        <Empty Icon={DevicesIcon} title="No devices yet" text="Devices you allow show up here." />
       ) : (
         <div className="card">
           {list.map((d) => (

@@ -2,76 +2,66 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
-    <meta name="theme-color" content="#0b0b0d" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover, user-scalable=no" />
+    <meta name="theme-color" content="#0f1115" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <link rel="icon" href="/favicon.png" />
     <link rel="apple-touch-icon" href="/favicon.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <title>DeskSpan screen</title>
+    <title>DeskSpan</title>
   </head>
   <body>
     <video id="screen" playsinline autoplay muted></video>
+    <canvas id="last" aria-hidden="true"></canvas>
 
-    <main id="panel" class="panel" aria-live="polite">
-      <img class="logo" src="/favicon.png" alt="" width="72" height="72" />
-      <h1 id="title">Connecting…</h1>
-      <p id="text" class="muted"></p>
-
-      <form id="code-form" class="code-form" hidden>
-        <label for="code">Code shown in DeskSpan on the computer</label>
-        <input id="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]*" maxlength="6" placeholder="000000" required />
-        <label for="name">Name for this device</label>
-        <input id="name" maxlength="60" required />
-        <button type="submit" class="primary">Connect</button>
-      </form>
-
-      <div id="home" class="home" hidden>
-        <button id="go-screen" type="button" class="tile">
-          <strong>Use as screen</strong>
-          <span>An extra display (or a copy) of the computer</span>
-        </button>
-        <button id="go-send" type="button" class="tile">
-          <strong>Send files</strong>
-          <span>Photos and files, straight to its Downloads</span>
-        </button>
-      </div>
-
-      <div id="send" class="send" hidden>
-        <label class="tile">
-          <strong>Choose files</strong>
-          <span>Photos, videos, documents…</span>
-          <input id="files" type="file" multiple hidden />
-        </label>
-        <label class="tile">
-          <strong>Take a photo</strong>
-          <span>With this device's camera</span>
-          <input id="camera" type="file" accept="image/*" capture="environment" hidden />
-        </label>
-        <ul id="send-list" class="send-list"></ul>
-        <button id="send-back" type="button" class="link">Back</button>
-      </div>
-
-      <div id="actions" class="actions" hidden>
-        <button id="retry" type="button" class="primary">Try again</button>
+    <main id="panel" class="panel">
+      <div class="card">
+        <div id="spinner" class="spinner" aria-hidden="true"></div>
+        <div aria-live="polite">
+          <h1 id="title">Connecting…</h1>
+          <p id="text"></p>
+        </div>
+        <form id="code-form" class="code-form" hidden>
+          <input id="code" aria-label="The six digits" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]*" maxlength="6" placeholder="000000" required />
+          <button type="submit" class="primary">Connect</button>
+          <button id="ask" type="button" class="quiet">No code? Ask the computer</button>
+        </form>
+        <div class="buttons">
+          <button id="go" type="button" class="primary" hidden></button>
+          <button id="close" type="button" class="quiet" hidden></button>
+        </div>
       </div>
     </main>
 
-    <div id="fs-prompt" class="fs-prompt" hidden>
-      <button id="fs-go" type="button" class="primary">Tap for full screen</button>
-      <button id="fs-skip" type="button" class="link">Not now</button>
+    <button id="handle" class="handle" type="button" aria-label="Show the controls" hidden></button>
+
+    <div id="bar" class="bar" role="toolbar" aria-label="Screen controls" hidden>
+      <button id="info" type="button" class="icon" aria-expanded="false" aria-controls="about"><span id="dot" class="dot"></span><span id="slow" class="slow" hidden>Slow</span></button>
+      <button id="sound" type="button" class="icon" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.2L12 18.5v-13L7.2 9.5z" /><path class="on-only" d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11" /><path class="off-only" d="m16 9.5 5 5m0-5-5 5" /></svg>
+      </button>
+      <button id="touch" type="button" class="icon" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 12.5V5.8a1.7 1.7 0 0 1 3.4 0v5m0 0a1.6 1.6 0 0 1 3.2 0v.9a1.5 1.5 0 0 1 3 .2v3.3a5.3 5.3 0 0 1-5.3 5.3h-.8a5.3 5.3 0 0 1-4.2-2l-3.1-3.9a1.5 1.5 0 0 1 2.2-2L9 14.2" /><path class="off-only" d="m4 4 16 16" /></svg>
+      </button>
+      <button id="full" type="button" class="icon" aria-label="Full screen">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V5a1 1 0 0 1 1-1h4m6 0h4a1 1 0 0 1 1 1v4m0 6v4a1 1 0 0 1-1 1h-4m-6 0H5a1 1 0 0 1-1-1v-4" /></svg>
+      </button>
+      <button id="leave" type="button" class="icon leave" aria-label="Disconnect">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+      </button>
     </div>
 
-    <div id="bar" class="bar" hidden>
-      <span id="bar-host" class="bar-host"></span>
-      <span id="stats" class="bar-stats" title="Frames a second, and how far behind the computer the picture is"></span>
-      <button id="sound" type="button" hidden>Sound on</button>
-      <button id="full" type="button">Full screen</button>
-      <button id="home-btn" type="button">Home</button>
-      <button id="leave" type="button">Disconnect</button>
-    </div>
+    <section id="about" class="about" aria-label="Connection" hidden>
+      <strong id="about-title"></strong>
+      <p id="about-text"></p>
+      <label class="file quiet">Send files to it<input id="files" type="file" multiple /></label>
+      <label class="file quiet" id="camera-row">Take a photo and send it<input id="camera" type="file" accept="image/*" capture="environment" /></label>
+      <ul id="send-list" class="send-list"></ul>
+    </section>
+
+    <button id="first" type="button" class="first" hidden></button>
 
     <script type="module" src="/src/main.ts"></script>
   </body>

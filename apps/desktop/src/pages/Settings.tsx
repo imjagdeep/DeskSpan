@@ -3,43 +3,32 @@ import { useEffect, useState } from "react";
 import { PageHeader } from "../components/Common";
 import { DeskLabTools } from "../components/DeskLab";
 import { api, type Settings } from "../lib/api";
+import { saveSettings, useSettings } from "../lib/settings";
 import { DEFAULT_PICTURE, type Picture, type PictureSize } from "../lib/picture";
 import { setAutoUpdate, setTheme, toastError, useAppInfo, useAutoUpdate, useTheme, type Theme } from "../lib/store";
 import { checkAndDownload, installNow, useUpdate } from "../lib/updates";
 
-export function SettingsPage() {
+export function SettingsPage({ onDetails }: { onDetails: () => void }) {
   const info = useAppInfo();
   const theme = useTheme();
   const auto = useAutoUpdate();
   const st = useUpdate();
   const busy = st.kind === "checking" || st.kind === "downloading" || st.kind === "installing";
-  const [s, setS] = useState<Settings | null>(null);
+  const s = useSettings();
   const [port, setPort] = useState("");
   const [startup, setStartup] = useState<boolean | null>(null);
 
   useEffect(() => {
-    api
-      .getSettings()
-      .then((v) => {
-        setS(v);
-        setPort(String(v.port));
-      })
-      .catch(toastError);
     isEnabled()
       .then(setStartup)
       .catch(() => setStartup(null));
   }, []);
 
-  const save = async (patch: Partial<Settings>) => {
-    if (!s) return;
-    try {
-      const next = await api.saveSettings({ ...s, ...patch });
-      setS(next);
-      setPort(String(next.port));
-    } catch (e) {
-      toastError(e);
-    }
-  };
+  const saved = s?.port;
+  useEffect(() => {
+    if (saved !== undefined) setPort(String(saved));
+  }, [saved]);
+  const save = (patch: Partial<Settings>) => saveSettings(patch);
 
   const savePort = () => {
     const n = Number(port);
@@ -108,8 +97,8 @@ export function SettingsPage() {
             <span>
               Send the computer's sound to the devices
               <span className="muted small block">
-                Videos and calls play on the phone or tablet showing the screen (tap Sound on there). Windows and macOS; on a Mac it uses the same
-                Screen Recording permission as the picture. Takes effect the next time a device connects.
+                Videos and calls play on the phone or tablet showing the screen (tap the sound button there). Windows and macOS; on a Mac it uses the same
+                Screen Recording permission as the picture.
               </span>
             </span>
           </label>
@@ -122,7 +111,7 @@ export function SettingsPage() {
           <label className="check-row">
             <input type="checkbox" checked={s.start_on_launch} onChange={(e) => void save({ start_on_launch: e.target.checked })} />
             <span>
-              Start sharing when DeskSpan starts
+              Turn on sharing when DeskSpan starts
               <span className="muted small block">Phones and tablets then find this computer by themselves. A new one still needs your yes.</span>
             </span>
           </label>
@@ -144,6 +133,16 @@ export function SettingsPage() {
           )}
         </div>
       )}
+
+      <div className="card">
+        <div className="setting-line">
+          <span>
+            Something not right?
+            <span className="muted small block">Speed, picture size and the log for each device.</span>
+          </span>
+          <button onClick={onDetails}>Connection details</button>
+        </div>
+      </div>
 
       <div className="card">
         <h2>Appearance</h2>

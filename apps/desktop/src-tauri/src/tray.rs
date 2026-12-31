@@ -5,8 +5,8 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Emitter, Manager};
 
 pub fn build(app: &AppHandle) -> tauri::Result<()> {
-    let start = MenuItem::with_id(app, "start", "Start sharing", true, None::<&str>)?;
-    let stop = MenuItem::with_id(app, "stop", "Stop sharing", true, None::<&str>)?;
+    let start = MenuItem::with_id(app, "start", "Turn on sharing", true, None::<&str>)?;
+    let stop = MenuItem::with_id(app, "stop", "Turn off sharing", true, None::<&str>)?;
     let open = MenuItem::with_id(app, "open", "Open DeskSpan", true, None::<&str>)?;
     let devices = MenuItem::with_id(app, "devices", "Devices", true, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;

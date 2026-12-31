@@ -12,12 +12,13 @@ export interface Picture {
 
 export const DEFAULT_PICTURE: Picture = { size: "balanced", fps: 30, saver: false };
 
-export type PresetId = "default" | "sharp" | "smooth" | "smoothest" | "saver";
+export type PresetId = "default" | "sharp" | "balanced" | "smooth" | "smoothest" | "saver";
 
 /** What the Devices page offers; "default" follows Settings. */
 export const PRESETS: { id: PresetId; label: string; picture: Picture | null }[] = [
   { id: "default", label: "Picture: same as Settings", picture: null },
   { id: "sharp", label: "Sharpest text", picture: { size: "full", fps: 30, saver: false } },
+  { id: "balanced", label: "Balanced", picture: DEFAULT_PICTURE },
   { id: "smooth", label: "Smooth · 60 fps", picture: { size: "balanced", fps: 60, saver: false } },
   { id: "smoothest", label: "Smoothest · 120 fps", picture: { size: "balanced", fps: 120, saver: false } },
   { id: "saver", label: "Battery saver", picture: { size: "light", fps: 30, saver: true } },

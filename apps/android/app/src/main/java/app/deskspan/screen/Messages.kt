@@ -71,8 +71,12 @@ object Outbound {
 sealed interface Inbound {
     data object NeedCode : Inbound
     data class WrongCode(val left: Int) : Inbound
-    data object Wait : Inbound
-    data object Denied : Inbound
+
+    /** Allow is showing there ([host]: what that computer calls itself). */
+    data class Wait(val host: String?) : Inbound
+
+    /** [late]: nobody answered. */
+    data class Denied(val late: Boolean) : Inbound
     data class Welcome(val id: String, val key: String?, val host: String, val control: Boolean) : Inbound
     data class Offer(val sdp: String) : Inbound
     data class Control(val on: Boolean) : Inbound
@@ -86,8 +90,8 @@ sealed interface Inbound {
             when (o.optString("t")) {
                 "need-code" -> NeedCode
                 "wrong-code" -> WrongCode(o.getInt("left"))
-                "wait" -> Wait
-                "denied" -> Denied
+                "wait" -> Wait(if (o.isNull("host")) null else o.getString("host"))
+                "denied" -> Denied(o.optBoolean("late"))
                 "welcome" -> Welcome(
                     o.getString("id"),
                     if (o.isNull("key")) null else o.getString("key"),

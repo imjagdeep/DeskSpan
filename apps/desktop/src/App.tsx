@@ -3,6 +3,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAppMenus } from "./appMenu";
 import logo from "./assets/logo.png";
+import { Consent } from "./components/Consent";
 import { Toasts } from "./components/Common";
 import { PAGES, Sidebar, type Page } from "./components/Sidebar";
 import { UpdateBanner } from "./components/UpdateBanner";
@@ -11,8 +12,8 @@ import { watchHub } from "./lib/hub";
 import { refreshAppInfo, toast, toastError, useAppInfo, useAutoUpdate, useTheme } from "./lib/store";
 import { checkAndDownload, dailyCheckDue } from "./lib/updates";
 import { Devices } from "./pages/Devices";
+import { Home } from "./pages/Home";
 import { Matrix } from "./pages/Matrix";
-import { Share } from "./pages/Share";
 import { SettingsPage } from "./pages/Settings";
 import { AccountPage } from "./account/AccountPage";
 import { ShellDialogs } from "./shell/Dialogs";
@@ -22,8 +23,10 @@ import { NewDisplay } from "./components/NewDisplay";
 import { Displays } from "./pages/Displays";
 import { Connect } from "./pages/Connect";
 
+const titleOf = (page: Page) => (page === "details" ? "Connection details" : (PAGES.find((p) => p.page === page)?.label ?? ""));
+
 export default function App() {
-  const [page, setPageRaw] = useState<Page>("matrix");
+  const [page, setPageRaw] = useState<Page>("home");
   const setPage = useCallback((p: Page) => setPageRaw(p), []);
   const menus = useAppMenus(page, setPage);
   const info = useAppInfo();
@@ -78,28 +81,29 @@ export default function App() {
 
   // The window title names the page, like any desktop app.
   useEffect(() => {
-    const where = PAGES.find((p) => p.page === page)?.label ?? "";
+    const where = titleOf(page);
     void getCurrentWindow()
-      .setTitle(page === "matrix" ? "DeskSpan" : `${where} — DeskSpan`)
+      .setTitle(page === "home" ? "DeskSpan" : `${where} — DeskSpan`)
       .catch(() => undefined);
     content.current?.scrollTo(0, 0);
   }, [page]);
 
   return (
     <div className="app-frame">
-      <TopBar appName="DeskSpan" logo={logo} title={PAGES.find((p) => p.page === page)?.label} menus={menus} onError={toastError} />
+      <TopBar appName="DeskSpan" logo={logo} title={titleOf(page)} menus={menus} onError={toastError} />
       <div className="app">
         <Sidebar page={page} onNavigate={setPage} />
         <main className="content" ref={content}>
-          {page === "matrix" && <Matrix onNavigate={setPage} />}
-          {page === "share" && <Share />}
+          {page === "home" && <Home />}
+          {page === "details" && <Matrix onNavigate={setPage} />}
           {page === "connect" && <Connect />}
           {page === "devices" && <Devices />}
           {page === "displays" && <Displays />}
           {page === "account" && <AccountPage app="DeskSpan" toast={toast} />}
-          {page === "settings" && <SettingsPage />}
+          {page === "settings" && <SettingsPage onDetails={() => setPage("details")} />}
         </main>
       </div>
+      <Consent />
       <NewDisplay onArrange={() => setPage("displays")} />
       <ShellDialogs
         menus={menus}
