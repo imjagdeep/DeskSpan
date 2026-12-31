@@ -24,7 +24,8 @@ desktop.ini
 .idea/
 
 # --- Tauri generated ---
-src-tauri/gen/
+apps/desktop/src-tauri/gen/
+apps/screen-web/src-tauri/gen/schemas/
 
 tools/.inbox/
 mobile/node_modules/
