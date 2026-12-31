@@ -81,6 +81,10 @@ mod sys {
     use windows::Win32::Devices::Display::*;
     use windows::Win32::Foundation::ERROR_SUCCESS;
 
+    // From wingdi.h; the windows crate leaves them out.
+    const PATH_ACTIVE: u32 = 1;
+    const NO_MODE: u32 = 0xffff_ffff;
+
     struct Config {
         paths: Vec<DISPLAYCONFIG_PATH_INFO>,
         modes: Vec<DISPLAYCONFIG_MODE_INFO>,
@@ -251,9 +255,9 @@ mod sys {
                     return Ok(None); // not plugged in yet
                 };
                 // Windows picks the size and the place.
-                p.sourceInfo.Anonymous.modeInfoIdx = DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
-                p.targetInfo.Anonymous.modeInfoIdx = DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
-                p.flags |= DISPLAYCONFIG_PATH_ACTIVE;
+                p.sourceInfo.Anonymous.modeInfoIdx = NO_MODE;
+                p.targetInfo.Anonymous.modeInfoIdx = NO_MODE;
+                p.flags |= PATH_ACTIVE;
                 paths.push(p);
             }
             // The driver installed twice plugs in two.
@@ -263,19 +267,46 @@ mod sys {
             (false, _) => {}
         }
         c.paths = paths;
-        let r = unsafe {
-            SetDisplayConfig(
-                Some(&c.paths),
-                Some(&c.modes),
-                SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_ALLOW_CHANGES,
-            )
-        };
+        let mut how = SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_ALLOW_CHANGES;
+        if !on {
+            // Off is what Windows should remember, say after a restart.
+            how |= SDC_SAVE_TO_DATABASE;
+        }
+        let r = unsafe { SetDisplayConfig(Some(&c.paths), Some(&c.modes), how) };
         if r != 0 {
             return Err(format!(
                 "Windows couldn't switch the extra screen (error {r})"
             ));
         }
         Ok(None)
+    }
+
+    /// Give a screen (by device name) a size, if it has another.
+    pub fn set_size(device: &str, w: u32, h: u32) -> Result<(), String> {
+        use windows::core::PCWSTR;
+        use windows::Win32::Graphics::Gdi::*;
+        let name: Vec<u16> = device.encode_utf16().chain([0]).collect();
+        let name = PCWSTR(name.as_ptr());
+        let mut mode = DEVMODEW {
+            dmSize: std::mem::size_of::<DEVMODEW>() as u16,
+            ..Default::default()
+        };
+        if unsafe { !EnumDisplaySettingsW(name, ENUM_CURRENT_SETTINGS, &mut mode).as_bool() } {
+            return Err("the extra screen isn't ready".into());
+        }
+        if (mode.dmPelsWidth, mode.dmPelsHeight) == (w, h) {
+            return Ok(());
+        }
+        mode.dmPelsWidth = w;
+        mode.dmPelsHeight = h;
+        mode.dmDisplayFrequency = 60;
+        mode.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY;
+        let r =
+            unsafe { ChangeDisplaySettingsExW(name, Some(&mode), None, CDS_TYPE::default(), None) };
+        if r != DISP_CHANGE_SUCCESSFUL {
+            return Err(format!("the extra screen has no {w}×{h} ({})", r.0));
+        }
+        Ok(())
     }
 
     pub fn arrange(places: &[Place]) -> Result<(), String> {
@@ -504,7 +535,7 @@ mod sys {
 }
 
 #[cfg(windows)]
-pub use sys::own_screen;
+pub use sys::{own_screen, set_size};
 
 pub fn layout() -> Result<Layout, String> {
     sys::layout()

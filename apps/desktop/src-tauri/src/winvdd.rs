@@ -5,10 +5,13 @@
 //! Install once (administrator): the driver and Nefarius's nefcon (MIT, to
 //! create the root device) are downloaded from GitHub, checked against the
 //! SHA-256 values below, the driver's signing certificate is trusted and the
-//! device installed. After that DeskSpan drives it without admin rights: it
-//! writes the wanted size into C:\VirtualDisplayDriver\vdd_settings.xml
-//! (the installer lets users change that folder) and tells the driver over
-//! its pipe how many virtual monitors to show.
+//! device installed. After that DeskSpan drives it without admin rights. The
+//! driver keeps one monitor plugged in, and Windows' own display settings
+//! switch it on and off (screens.rs): asked over its pipe to add or remove
+//! one, the driver crashes every other time, and after five crashes Windows
+//! stops it. Only a size it doesn't offer yet needs that: it goes into
+//! C:\VirtualDisplayDriver\vdd_settings.xml (the installer lets users change
+//! that folder) and the driver reads the file again.
 //!
 //! First version: one extended device at a time; more devices mirror.
 
@@ -112,6 +115,8 @@ try {{
   # The driver project's own install command (devcon style).
   $inst = Start-Process -FilePath (Join-Path $tmp "$arch\nefconw.exe") -Wait -PassThru -WorkingDirectory $tmp -ArgumentList 'install','.\VirtualDisplayDriver\MttVDD.inf','Root\MttVDD'
   Start-Sleep -Seconds 5
+  # One is enough: two of them stop each other.
+  @(Get-CimInstance Win32_PnPEntity | Where-Object {{ $_.HardwareID -contains 'Root\MttVDD' }}) | Select-Object -Skip 1 | ForEach-Object {{ & pnputil /remove-device $_.DeviceID | Out-Null }}
   exit $inst.ExitCode
 }} finally {{
   Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
@@ -136,17 +141,63 @@ fn command(cmd: &str) -> Result<(), String> {
         .map_err(|e| format!("the display driver didn't take the command: {e}"))
 }
 
-/// Settings file: one monitor offered at `w`×`h` (60 Hz).
-fn write_settings(count: u32, w: u32, h: u32) -> Result<(), String> {
-    let path = PathBuf::from(CONFIG_DIR).join("vdd_settings.xml");
-    let xml = std::fs::read_to_string(&path)
-        .map_err(|e| format!("cannot read the driver settings: {e}"))?;
-    let xml = replace_between(&xml, "<count>", "</count>", &count.to_string());
-    let list = format!(
-        "\n        <resolution>\n            <width>{w}</width>\n            <height>{h}</height>\n            <refresh_rate>60</refresh_rate>\n        </resolution>\n    "
-    );
-    let xml = replace_between(&xml, "<resolutions>", "</resolutions>", &list);
-    std::fs::write(&path, xml).map_err(|e| format!("cannot change the driver settings: {e}"))
+/// Offered from the start (tablets in points, common monitors), so few
+/// devices need the driver to load again.
+const SIZES: [(u32, u32); 14] = [
+    (1024, 768),
+    (1080, 810),
+    (1133, 744),
+    (1180, 820),
+    (1194, 834),
+    (1210, 834),
+    (1366, 1024),
+    (1376, 1032),
+    (1280, 800),
+    (1920, 1080),
+    (1920, 1200),
+    (2560, 1440),
+    (2560, 1600),
+    (3840, 2160),
+];
+
+/// The settings with one monitor that offers `w`×`h` too; None when they
+/// already say so.
+fn offer(xml: &str, w: u32, h: u32) -> Option<String> {
+    let mut sizes = sizes_in(xml);
+    if sizes.contains(&(w, h)) && xml.contains("<count>1</count>") {
+        return None;
+    }
+    for s in SIZES.into_iter().chain([(w, h)]) {
+        if !sizes.contains(&s) {
+            sizes.push(s);
+        }
+    }
+    let list: String = sizes
+        .iter()
+        .map(|(w, h)| {
+            format!(
+                "\n        <resolution>\n            <width>{w}</width>\n            <height>{h}</height>\n            <refresh_rate>60</refresh_rate>\n        </resolution>"
+            )
+        })
+        .collect();
+    let xml = replace_between(xml, "<count>", "</count>", "1");
+    Some(replace_between(
+        &xml,
+        "<resolutions>",
+        "</resolutions>",
+        &format!("{list}\n    "),
+    ))
+}
+
+fn sizes_in(xml: &str) -> Vec<(u32, u32)> {
+    let number = |part: &str, tag: &str| -> Option<u32> {
+        let (_, rest) = part.split_once(&format!("<{tag}>"))?;
+        rest.split_once('<')?.0.trim().parse().ok()
+    };
+    xml.split("<resolution>")
+        .skip(1)
+        .filter_map(|part| Some((number(part, "width")?, number(part, "height")?)))
+        .collect()
 }
 
 /// `text` with whatever is between the first `open`…`close` replaced.
@@ -169,8 +220,15 @@ pub fn create(plan: DisplayPlan) -> Result<u32, String> {
     // Windows has no Retina-style backing here: the desktop gets the
     // plan's point size, the phone scales it up.
     let (w, h) = (plan.points_w, plan.points_h);
-    write_settings(1, w, h)?;
-    let made = command("SETDISPLAYCOUNT 1").and_then(|()| wait_for_screen());
+    let path = PathBuf::from(CONFIG_DIR).join("vdd_settings.xml");
+    let xml = std::fs::read_to_string(&path)
+        .map_err(|e| format!("cannot read the driver settings: {e}"))?;
+    if let Some(xml) = offer(&xml, w, h) {
+        std::fs::write(&path, xml)
+            .map_err(|e| format!("cannot change the driver settings: {e}"))?;
+        command("SETDISPLAYCOUNT 1")?;
+    }
+    let made = wait_for_screen(w, h);
     match &made {
         Ok(id) => tracing::info!("virtual monitor {id}: {w}x{h}"),
         Err(_) => remove(),
@@ -179,16 +237,23 @@ pub fn create(plan: DisplayPlan) -> Result<u32, String> {
 }
 
 /// Switch the new monitor on: Windows leaves it off when it remembers it
-/// that way. Its xcap monitor id once it has stayed for a second (the driver
-/// first unplugs what was there).
-fn wait_for_screen() -> Result<u32, String> {
+/// that way. Its xcap monitor id once it has stayed for a second (a driver
+/// that loads again first unplugs what was there).
+fn wait_for_screen(w: u32, h: u32) -> Result<u32, String> {
     let until = Instant::now() + Duration::from_secs(12);
     let mut same: (Option<u32>, u32) = (None, 0);
     let mut problem = None;
     while Instant::now() < until {
         std::thread::sleep(Duration::from_millis(300));
         let found = match crate::screens::own_screen(true) {
-            Ok(name) => name.and_then(|n| monitor_id(&n)),
+            Ok(Some(name)) => match crate::screens::set_size(&name, w, h) {
+                Ok(()) => monitor_id(&name),
+                Err(e) => {
+                    problem = Some(e);
+                    None
+                }
+            },
+            Ok(None) => None,
             Err(e) => {
                 problem = Some(e);
                 None
@@ -205,13 +270,10 @@ fn wait_for_screen() -> Result<u32, String> {
     Err(problem.unwrap_or_else(|| "Windows didn't add the extra monitor".into()))
 }
 
-/// Take the virtual monitor away again.
+/// Take the virtual monitor away again: windows on it move back.
 pub fn remove() {
     if let Err(e) = crate::screens::own_screen(false) {
         tracing::warn!("{e}");
-    }
-    if let Err(e) = command("SETDISPLAYCOUNT 0") {
-        tracing::warn!("removing the virtual monitor: {e}");
     }
 }
 
@@ -239,11 +301,6 @@ mod tests {
     #[test]
     #[ignore = "needs a Windows desktop with the driver"]
     fn really_extends() {
-        let plan = DisplayPlan {
-            points_w: 1180,
-            points_h: 820,
-            scale: 2,
-        };
         let ours = || {
             let l = crate::screens::layout().unwrap();
             println!("{} {:?}", l.mode, l.screens);
@@ -252,19 +309,45 @@ mod tests {
                 .filter(|s| s.deskspan)
                 .collect::<Vec<_>>()
         };
-        for _ in 0..2 {
+        for (w, h) in [
+            (1180, 820),
+            (1366, 1024),
+            (1180, 820),
+            (1180, 820),
+            (1920, 1080),
+            (1180, 820),
+        ] {
+            let plan = DisplayPlan {
+                points_w: w,
+                points_h: h,
+                scale: 2,
+            };
             let began = Instant::now();
             let id = create(plan).unwrap();
             println!("monitor {id} after {:?}", began.elapsed());
             let mine = ours();
             assert_eq!(mine.len(), 1);
-            assert_eq!((mine[0].w, mine[0].h), (1180, 820));
+            assert_eq!((mine[0].w, mine[0].h), (w, h));
             assert_eq!(mine[0].mirror_of, None);
             assert!(crate::video::has_size(id));
             remove();
             std::thread::sleep(Duration::from_secs(2));
             assert!(ours().is_empty());
         }
+    }
+
+    #[test]
+    fn a_known_size_needs_no_reload() {
+        let xml = "<count>0</count><resolutions><resolution><width>800</width><height>600</height></resolution></resolutions>";
+        let first = offer(xml, 1000, 700).unwrap();
+        assert!(first.contains("<count>1</count>"));
+        let sizes = sizes_in(&first);
+        assert!([(800, 600), (1000, 700), (1180, 820)]
+            .iter()
+            .all(|s| sizes.contains(s)));
+        assert_eq!(offer(&first, 1000, 700), None);
+        assert_eq!(offer(&first, 1180, 820), None);
+        assert!(offer(&first, 820, 1180).is_some());
     }
 
     #[test]

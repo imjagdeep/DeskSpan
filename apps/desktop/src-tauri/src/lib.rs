@@ -663,6 +663,9 @@ pub fn run() {
             if let Err(e) = settings.save(&data_dir) {
                 tracing::warn!("{e}");
             }
+            // Left on by a crash, or switched on by Windows: nobody is there yet.
+            #[cfg(windows)]
+            winvdd::remove();
             let start_now = settings.start_on_launch;
             let usb_cable = settings.usb_cable;
             let hub = Hub::new(app.handle().clone(), &data_dir);
