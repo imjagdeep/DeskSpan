@@ -10,6 +10,8 @@ struct Paired: Codable, Identifiable, Hashable {
     /// The computer's name.
     var host: String
     var address: Address
+    /// Its name on the network, which stays when its address changes.
+    var service: String?
 }
 
 enum Store {

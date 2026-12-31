@@ -2,16 +2,10 @@ import SwiftUI
 
 @main
 struct DeskSpanApp: App {
-    @StateObject private var tunnel: Tunnel
-    @StateObject private var session: Session
+    @StateObject private var tunnel = Tunnel.shared
+    @StateObject private var session = Session(tunnel: .shared)
     @StateObject private var finder = Finder()
     @Environment(\.scenePhase) private var scene
-
-    init() {
-        let t = Tunnel()
-        _tunnel = StateObject(wrappedValue: t)
-        _session = StateObject(wrappedValue: Session(tunnel: t))
-    }
 
     var body: some Scene {
         WindowGroup {

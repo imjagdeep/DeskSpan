@@ -9,6 +9,10 @@ import Network
 
 @MainActor
 final class Tunnel: ObservableObject {
+    /// One port on the device, so one tunnel.
+    static let shared = Tunnel()
+    private init() {}
+
     /// DeskSpan's port on the computer at the other end of the cable.
     @Published private(set) var computerPort: UInt16?
 

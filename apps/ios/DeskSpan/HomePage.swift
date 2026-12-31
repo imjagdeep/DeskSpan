@@ -104,7 +104,7 @@ struct HomePage: View {
                 return
             }
             // It may have a new address since last time: go by its key.
-            session.connect(to: address, known: session.paired.first { $0.address == address } ?? session.paired.first { $0.host == c.name })
+            session.connect(to: address, known: session.paired.first { $0.address == address } ?? session.paired.first { $0.service == c.name }, service: c.name)
         }
     }
 }

@@ -1,6 +1,7 @@
 // One connection to a computer: pairing and signalling over a WebSocket, then
 // the picture, sound and input over WebRTC (decoded by VideoToolbox).
 
+import AVFAudio
 import SwiftUI
 import WebRTC
 
@@ -31,6 +32,7 @@ final class Session: NSObject, ObservableObject {
     private var input: RTCDataChannel?
     private var auth: Auth?
     private var host = ""
+    private var service: String?
     private var welcomed = false
     /// It let us in once: after a drop, try again by itself.
     private var keepTrying = false
@@ -45,6 +47,12 @@ final class Session: NSObject, ObservableObject {
 
     private static let factory: RTCPeerConnectionFactory = {
         RTCInitializeSSL()
+        // Sound only comes in: never touch the microphone.
+        let sound = RTCAudioSessionConfiguration.webRTC()
+        sound.category = AVAudioSession.Category.playback.rawValue
+        sound.categoryOptions = .mixWithOthers
+        sound.mode = AVAudioSession.Mode.moviePlayback.rawValue
+        RTCAudioSessionConfiguration.setWebRTC(sound)
         let f = RTCPeerConnectionFactory(encoderFactory: nil, decoderFactory: RTCDefaultVideoDecoderFactory())
         // The USB cable's end is this device's loopback.
         let o = RTCPeerConnectionFactoryOptions()
@@ -62,12 +70,13 @@ final class Session: NSObject, ObservableObject {
 
     // MARK: connecting
 
-    func connect(to address: Address, token: String? = nil, known: Paired? = nil) {
+    func connect(to address: Address, token: String? = nil, known: Paired? = nil, service: String? = nil) {
         close()
         self.address = address
         let saved = known ?? paired.first { $0.address == address }
         auth = token.map(Auth.token) ?? saved.map { .device(id: $0.id, key: $0.key) }
-        host = saved?.host ?? address.text
+        host = saved?.host ?? service ?? address.text
+        self.service = service ?? saved?.service
         open()
     }
 
@@ -180,10 +189,11 @@ final class Session: NSObject, ObservableObject {
                 if let key {
                     auth = .device(id: id, key: key)
                     paired.removeAll { $0.id == id }
-                    paired.insert(Paired(id: id, key: key, host: host, address: address), at: 0)
+                    paired.insert(Paired(id: id, key: key, host: host, address: address, service: service), at: 0)
                 } else if let i = paired.firstIndex(where: { $0.id == id }) {
                     var p = paired.remove(at: i)
                     p.host = host
+                    p.service = service ?? p.service
                     // The cable's address is the same for every computer.
                     if !address.isCable { p.address = address }
                     paired.insert(p, at: 0)
