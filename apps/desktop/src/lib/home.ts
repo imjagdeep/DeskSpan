@@ -1,7 +1,7 @@
 // What the Home page shows, worked out from what the computer reports.
 // One function decides the state, so two parts of the page can't disagree.
 
-import type { HubStatus, Link, Permissions, SessionView, TunnelDevice, UsbPhone } from "./api";
+import type { HubStatus, Link, Permissions, Screen, SessionView, TunnelDevice, UsbPhone } from "./api";
 
 export type HomeState = "loading" | "off" | "problem" | "ready" | "connected";
 
@@ -70,3 +70,19 @@ export function androidStep(p: UsbPhone): string {
 }
 
 export const onCable = (hub: HubStatus) => hub.apple.length + hub.usb.phones.length;
+
+/** Which edge of the main screen leads to a device's own screen; null when it
+ * isn't right beside it (or shows a copy). */
+export function edgeTo(name: string, screens: Screen[]): "left" | "right" | "top" | "bottom" | null {
+  const main = screens.find((s) => s.main);
+  const ours = screens.filter((s) => s.deskspan && s.mirror_of === null);
+  const it = ours.length === 1 ? ours[0] : ours.find((s) => s.name === name);
+  if (!main || !it || it.main) return null;
+  const beside = it.y < main.y + main.h && it.y + it.h > main.y;
+  const above = it.x < main.x + main.w && it.x + it.w > main.x;
+  if (beside && it.x + it.w === main.x) return "left";
+  if (beside && it.x === main.x + main.w) return "right";
+  if (above && it.y + it.h === main.y) return "top";
+  if (above && it.y === main.y + main.h) return "bottom";
+  return null;
+}

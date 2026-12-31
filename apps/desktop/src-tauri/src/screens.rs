@@ -312,10 +312,11 @@ mod sys {
                     "External"
                 }
                 .into(),
-                name: if name.is_empty() {
-                    "Display".into()
-                } else {
-                    name
+                name: match crate::vdisplay::name_of(id) {
+                    Some(n) => n,
+                    None if CGDisplayIsBuiltin(id) => "This Mac's screen".into(),
+                    None if name.is_empty() => "Display".into(),
+                    None => name,
                 },
                 x: b.origin.x.round() as i32,
                 y: b.origin.y.round() as i32,

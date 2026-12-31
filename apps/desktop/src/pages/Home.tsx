@@ -7,7 +7,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { DisplaysIcon, SettingsIcon, SoundIcon, TouchIcon, UsbIcon, WifiIcon } from "../components/Icons";
 import { Nearby } from "../components/Nearby";
 import { api, type Device, type HubStatus, type Permissions, type SessionView } from "../lib/api";
-import { androidStep, appleStep, health, homeState, onCable, road, shownAddress } from "../lib/home";
+import { androidStep, appleStep, edgeTo, health, homeState, onCable, road, shownAddress } from "../lib/home";
 import { refreshHub, useDevices, useHub } from "../lib/hub";
 import { PRESETS, presetOf, type PresetId } from "../lib/picture";
 import { saveSettings, useSettings } from "../lib/settings";
@@ -42,7 +42,7 @@ function usePermissions(): Permissions | null {
   return p;
 }
 
-export function Home() {
+export function Home({ onArrange }: { onArrange: () => void }) {
   const hub = useHub();
   const { busy, act } = useAct();
   const allowed = usePermissions();
@@ -87,7 +87,7 @@ export function Home() {
         </button>
       </Head>
       {allowed && !allowed.screen && <NeedsYes what="screen" />}
-      {connected && hub.sessions.map((s) => <Active key={s.session} s={s} allowed={allowed} />)}
+      {connected && hub.sessions.map((s) => <Active key={s.session} s={s} allowed={allowed} onArrange={onArrange} />)}
       {connected && !adding ? (
         <button className="link add" onClick={() => setAdding(true)}>
           Add another device
@@ -393,7 +393,7 @@ function Switch({ label, hint, on, onChange }: { label: string; hint: string; on
 
 // ---------- connected ----------
 
-function Active({ s, allowed }: { s: SessionView; allowed: Permissions | null }) {
+function Active({ s, allowed, onArrange }: { s: SessionView; allowed: Permissions | null; onArrange: () => void }) {
   const device: Device | undefined = useDevices().find((d) => d.id === s.device_id);
   const settings = useSettings();
   const platform = useAppInfo()?.platform;
@@ -403,6 +403,7 @@ function Active({ s, allowed }: { s: SessionView; allowed: Permissions | null })
   const extend = device?.extend ?? s.picture?.extend ?? false;
   const control = device?.control ?? false;
   const fellBack = extend && s.picture?.extend === false;
+  const edge = useEdge(s, extend && !fellBack);
   return (
     <section className="card active" aria-label={device?.name ?? s.name}>
       <div className="active-top">
@@ -436,6 +437,14 @@ function Active({ s, allowed }: { s: SessionView; allowed: Permissions | null })
         )}
         <Tool Icon={TouchIcon} label="Touch & pen" on={control} disabled={busy || !device} onClick={() => void act(() => api.setControl(s.device_id, !control))} />
       </div>
+      {edge && (
+        <div className="muted small note">
+          <span className="grow">
+            To reach it, move the pointer past the <strong>{edge}</strong> edge of your main screen.
+          </span>
+          <button onClick={onArrange}>Change side…</button>
+        </div>
+      )}
       {fellBack && (
         <div className="muted small note">
           <DisplaysIcon size={14} /> An extra screen isn't available right now, so it shows a copy.
@@ -453,6 +462,30 @@ function Tool({ Icon, label, on, disabled, onClick }: { Icon: typeof SoundIcon; 
       <Icon size={16} /> {label} {on ? "On" : "Off"}
     </button>
   );
+}
+
+/** Where this device's screen is; looked up again when the window comes back,
+ * since System Settings can move it too. */
+function useEdge(s: SessionView, extend: boolean) {
+  const [edge, setEdge] = useState<ReturnType<typeof edgeTo>>(null);
+  const showing = extend && s.stats !== null;
+  useEffect(() => {
+    if (!showing) return setEdge(null);
+    let gone = false;
+    const look = () => {
+      void api
+        .screensLayout()
+        .then((l) => !gone && setEdge(edgeTo(s.name, l.screens)))
+        .catch(toastError);
+    };
+    look();
+    window.addEventListener("focus", look);
+    return () => {
+      gone = true;
+      window.removeEventListener("focus", look);
+    };
+  }, [showing, s.name]);
+  return edge;
 }
 
 /** Seconds this session has been without a picture. */

@@ -94,7 +94,7 @@ export default function App() {
       <div className="app">
         <Sidebar page={page} onNavigate={setPage} />
         <main className="content" ref={content}>
-          {page === "home" && <Home />}
+          {page === "home" && <Home onArrange={() => setPage("displays")} />}
           {page === "details" && <Matrix onNavigate={setPage} />}
           {page === "connect" && <Connect />}
           {page === "devices" && <Devices />}

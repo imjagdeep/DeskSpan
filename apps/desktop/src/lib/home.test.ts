@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { HubStatus, SessionView } from "./api";
-import { health, homeState, PICTURE_WAIT, shownAddress } from "./home";
+import type { HubStatus, Screen, SessionView } from "./api";
+import { edgeTo, health, homeState, PICTURE_WAIT, shownAddress } from "./home";
 
 const hub = (over: Partial<HubStatus>): HubStatus => ({
   running: true, port: 47800, problem: null, urls: [], pair_url: null, code: null, qr_svg: null, expires_in: 0, sessions: [], requests: [],
@@ -11,7 +11,24 @@ const session = (over: Partial<SessionView>): SessionView => ({
 });
 const yes = { screen: true, control: true };
 
+const at = (x: number, y: number, over: Partial<Screen> = {}): Screen => ({
+  id: `${x},${y}`, name: "iPad", connection: "DeskSpan", x, y, w: 1180, h: 820, main: false, mirror_of: null, deskspan: true, ...over,
+});
+
 describe("home", () => {
+  it("says which edge leads to the device", () => {
+    const main = at(0, 0, { w: 1710, h: 1112, main: true, deskspan: false });
+    expect(edgeTo("iPad", [main, at(-1180, 0)])).toBe("left");
+    expect(edgeTo("iPad", [main, at(1710, 300)])).toBe("right");
+    expect(edgeTo("iPad", [main, at(200, -820)])).toBe("top");
+    expect(edgeTo("iPad", [main, at(200, 1112)])).toBe("bottom");
+    // Two devices: by name. A copy, or beyond another screen: nothing to say.
+    expect(edgeTo("Pixel", [main, at(-1180, 0), at(1710, 0, { name: "Pixel" })])).toBe("right");
+    expect(edgeTo("iPad", [main, at(0, 0, { mirror_of: "0,0" })])).toBe(null);
+    expect(edgeTo("iPad", [main, at(3000, 0)])).toBe(null);
+    expect(edgeTo("iPad", [])).toBe(null);
+  });
+
   it("is in exactly one state", () => {
     const problem = { kind: "port-busy" as const, text: "x" };
     expect(homeState(null)).toBe("loading");

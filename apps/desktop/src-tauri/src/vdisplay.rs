@@ -19,7 +19,7 @@ use objc2::runtime::{AnyClass, AnyObject};
 use objc2_foundation::{NSArray, NSSize, NSString};
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::mpsc;
+use std::sync::{mpsc, Mutex, PoisonError};
 use std::time::Duration;
 use tauri::AppHandle;
 
@@ -30,6 +30,14 @@ thread_local! {
 
 /// Vendor ("DS") and product ("SP") numbers of the displays made here.
 pub const MAKER: (u32, u32) = (0x4453, 0x5350);
+
+/// Who each display was made for; macOS names it only after a while.
+static NAMES: Mutex<Vec<(u32, String)>> = Mutex::new(Vec::new());
+
+pub fn name_of(id: u32) -> Option<String> {
+    let names = NAMES.lock().unwrap_or_else(PoisonError::into_inner);
+    names.iter().find(|(i, _)| *i == id).map(|(_, n)| n.clone())
+}
 
 /// True when this Mac has the virtual display classes.
 pub fn available() -> bool {
@@ -81,6 +89,10 @@ pub fn resize(app: &AppHandle, id: u32, plan: DisplayPlan) {
 pub fn remove(app: &AppHandle, id: u32) {
     let done = app.run_on_main_thread(move || {
         DISPLAYS.with(|d| d.borrow_mut().remove(&id));
+        NAMES
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|(i, _)| *i != id);
     });
     if let Err(e) = done {
         tracing::warn!("cannot remove virtual display {id}: {e}");
@@ -162,5 +174,9 @@ unsafe fn create_here(name: &str, serial: u32, plan: DisplayPlan) -> Result<u32,
         plan.scale
     );
     DISPLAYS.with(|d| d.borrow_mut().insert(id, display));
+    NAMES
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push((id, name.trim_start_matches("DeskSpan – ").to_string()));
     Ok(id)
 }
