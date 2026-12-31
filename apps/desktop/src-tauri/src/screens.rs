@@ -227,10 +227,8 @@ mod sys {
             let i = source_index(&p);
             if let Some(m) = c.modes.get_mut(i) {
                 if m.infoType == DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE {
-                    unsafe {
-                        m.Anonymous.sourceMode.position.x = place.x;
-                        m.Anonymous.sourceMode.position.y = place.y;
-                    }
+                    m.Anonymous.sourceMode.position.x = place.x;
+                    m.Anonymous.sourceMode.position.y = place.y;
                 }
             }
         }

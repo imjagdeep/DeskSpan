@@ -94,7 +94,11 @@ jobs:
           fi
 
       - name: Build
-        run: npm run tauri -w deskspan -- build --config ../../ci.json ${{ matrix.args }}
+        env:
+          # The AppImage tool's own old `strip` can't read Ubuntu 24.04's
+          # libraries. Our program is stripped by Cargo already.
+          NO_STRIP: "true"
+        run: npm run tauri -w deskspan -- build --verbose --config ../../ci.json ${{ matrix.args }}
 
       - name: Collect
         run: |
